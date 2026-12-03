@@ -25,6 +25,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     shopRow = await db.shop.findUnique({ where: { domain: shop } });
   }
 
+  // First visit after install: run the 60-day backfill here if the background one didn't finish.
+  if (shopRow && !shopRow.lastSyncedAt) {
+    try {
+      await syncAll(admin, shop, { days: 60 });
+      shopRow = await db.shop.findUnique({ where: { domain: shop } });
+    } catch (error) {
+      console.error(`[sync] first backfill for ${shop} failed`, error);
+    }
+  }
+
   const [overview, orderCount, latestDigest] = await Promise.all([
     pixelOverview(shop),
     db.order.count({ where: { shop } }),

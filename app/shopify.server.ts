@@ -7,6 +7,7 @@ import {
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import prisma from "./db.server";
 import { waitUntil } from "@vercel/functions";
+import { POLARIS_URL } from "./polaris";
 import { ensurePixel } from "./lib/pixel.server";
 import { syncAll, syncShopInfo } from "./lib/sync.server";
 
@@ -17,6 +18,7 @@ const shopify = shopifyApp({
   scopes: process.env.SCOPES?.split(","),
   appUrl: process.env.SHOPIFY_APP_URL || "",
   authPathPrefix: "/auth",
+  polarisUrl: POLARIS_URL,
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
   future: {
