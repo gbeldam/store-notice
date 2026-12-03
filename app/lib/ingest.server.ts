@@ -8,7 +8,8 @@ const NAME_RE = /^[a-z0-9_:\-.]{1,80}$/i;
 const shopCache = new Map<string, { ok: boolean; at: number }>();
 async function isKnownShop(shop: string) {
   const hit = shopCache.get(shop);
-  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.ok;
+  // Remember a known shop for 5 min, an unknown one only 30s (so a fresh install is picked up quickly).
+  if (hit && Date.now() - hit.at < (hit.ok ? 5 * 60_000 : 30_000)) return hit.ok;
   const row = await db.shop.findUnique({ where: { domain: shop }, select: { uninstalledAt: true } });
   const ok = Boolean(row && !row.uninstalledAt);
   shopCache.set(shop, { ok, at: Date.now() });
