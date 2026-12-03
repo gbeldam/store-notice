@@ -1,0 +1,59 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "aa10c0146ca97e53f5937a7d593ff6cf"
+name = "Store Notice"
+embedded = true
+application_url = "https://shopify.dev/apps/default-app-home"
+
+[access_scopes]
+# read_orders: orders, checkouts, abandoned checkouts
+# read_fulfillments + read_merchant_managed_fulfillment_orders: fulfillments, tracking events
+# read_customers: customer names on orders/checkouts for notices
+# read_products: product titles/images in notices
+# read_reports: ShopifyQL traffic/session baselines (phase 3)
+# write_pixels + read_customer_events: install and run the web pixel
+scopes = "read_orders,read_fulfillments,read_merchant_managed_fulfillment_orders,read_customers,read_products,read_reports,write_pixels,read_customer_events"
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/store"
+  topics = [
+  "orders/create",
+  "orders/updated",
+  "orders/cancelled",
+  "orders/fulfilled",
+  "orders/partially_fulfilled",
+  "orders/paid",
+  "refunds/create",
+  "fulfillments/create",
+  "fulfillments/update",
+  "fulfillment_events/create",
+  "fulfillment_events/delete",
+  "checkouts/create",
+  "checkouts/update",
+  "checkouts/delete"
+]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/compliance"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
+[auth]
+redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
+
+[pos]
+embedded = false
+
+[build]
+include_config_on_deploy = true
+automatically_update_urls_on_dev = true

@@ -1,0 +1,10 @@
+{
+  "name": "store-pulse-pixel",
+  "version": "1.0.0",
+  "main": "dist/main.js",
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "@shopify/web-pixels-extension": "^2.18.0"
+  }
+}

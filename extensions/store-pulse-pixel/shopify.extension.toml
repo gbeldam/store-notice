@@ -1,0 +1,28 @@
+type = "web_pixel_extension"
+name = "store-pulse-pixel"
+runtime_context = "strict"
+uid = "5a5bb813-bb24-2e42-baa7-135c5ccfa5706f45529f"
+
+# Analytics only: the pixel loads when the visitor allows analytics
+# (or where no consent is required). It never sells or shares data for ads.
+[customer_privacy]
+analytics = true
+marketing = false
+preferences = false
+sale_of_data = "disabled"
+
+# Set by the app on install (webPixelCreate / webPixelUpdate) — see app/lib/pixel.server.ts
+[settings]
+type = "object"
+
+[settings.fields.ingestUrl]
+name = "Ingest URL"
+description = "Where the pixel sends events"
+type = "single_line_text_field"
+validations = [{ name = "min", value = "8" }]
+
+[settings.fields.shop]
+name = "Shop domain"
+description = "The myshopify domain the events belong to"
+type = "single_line_text_field"
+validations = [{ name = "min", value = "3" }]

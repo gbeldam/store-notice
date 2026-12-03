@@ -1,0 +1,222 @@
+// Store Pulse data model.
+// Postgres from day one: the app must be hosted to collect pixel + webhook data continuously.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+/// One row per installed store, plus its notice preferences.
+model Shop {
+  domain        String    @id
+  name          String?
+  currency      String?
+  timezone      String?   // IANA, e.g. America/Toronto
+  pixelId       String?
+  installedAt   DateTime  @default(now())
+  uninstalledAt DateTime?
+  lastSyncedAt  DateTime?
+
+  digestEmail   String?
+  digestEnabled Boolean   @default(true)
+  /// Thresholds for the order-tracking rules (see app/lib/tracking-rules.server.ts)
+  rules         Json?
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+/// Every event the web pixel sends: standard events (page/product/cart/checkout) and DOM events.
+/// Common fields are pulled into columns for querying; the full event is kept in `data`/`context`.
+model PixelEvent {
+  id            String   @id // Shopify's event.id (dedupes retries)
+  shop          String
+  name          String   // page_viewed, product_added_to_cart, checkout_completed, clicked, ...
+  occurredAt    DateTime
+  receivedAt    DateTime @default(now())
+
+  clientId      String?  // Shopify's persistent browser id
+  sessionId     String?  // our 30-minute-idle session id
+  customerId    String?
+
+  url           String?
+  path          String?
+  pageTitle     String?
+  referrer      String?
+
+  // Session attribution (from the session's landing page), attached to every event in the session
+  landingUrl    String?
+  landingReferrer String?
+  utmSource     String?
+  utmMedium     String?
+  utmCampaign   String?
+  utmContent    String?
+  utmTerm       String?
+  clickIds      Json?    // fbclid, gclid, ttclid, msclkid, ...
+
+  // Commerce ids/values when the event has them
+  checkoutToken String?
+  orderId       String?
+  productId     String?
+  variantId     String?
+  quantity      Int?
+  value         Decimal? @db.Decimal(12, 2)
+  currency      String?
+
+  data          Json?
+  context       Json?
+
+  @@index([shop, occurredAt])
+  @@index([shop, name, occurredAt])
+  @@index([shop, sessionId])
+  @@index([shop, clientId])
+  @@index([shop, checkoutToken])
+  @@index([shop, utmSource, occurredAt])
+}
+
+/// Raw webhook log — everything Shopify sends us, deduped by webhook id. Lets us reprocess later.
+model WebhookEvent {
+  id         String   @id // X-Shopify-Webhook-Id
+  shop       String
+  topic      String
+  resourceId String?
+  payload    Json
+  receivedAt DateTime @default(now())
+
+  @@index([shop, topic, receivedAt])
+}
+
+model Order {
+  id                String    @id // numeric order id
+  shop              String
+  name              String    // #1234
+  createdAt         DateTime
+  updatedAt         DateTime
+  processedAt       DateTime?
+  cancelledAt       DateTime?
+  closedAt          DateTime?
+  financialStatus   String?
+  fulfillmentStatus String?   // null = unfulfilled, partial, fulfilled
+  totalPrice        Decimal?  @db.Decimal(12, 2)
+  currency          String?
+  customerId        String?
+  customerName      String?
+  email             String?
+  sourceName        String?
+  landingSite       String?
+  referringSite     String?
+  checkoutToken     String?
+  cartToken         String?
+  itemCount         Int?
+  shippingCountry   String?
+  raw               Json?
+
+  @@index([shop, createdAt])
+  @@index([shop, fulfillmentStatus])
+  @@index([shop, checkoutToken])
+}
+
+model Fulfillment {
+  id                  String    @id // numeric fulfillment id
+  shop                String
+  orderId             String
+  orderName           String?
+  status              String?   // success, cancelled, error, failure
+  shipmentStatus      String?   // label_printed, confirmed, in_transit, out_for_delivery, delivered, failure, ...
+  displayStatus       String?   // GraphQL displayStatus (from sync)
+  trackingCompany     String?
+  trackingNumber      String?
+  trackingUrl         String?
+  createdAt           DateTime
+  updatedAt           DateTime
+  inTransitAt         DateTime?
+  deliveredAt         DateTime?
+  estimatedDeliveryAt DateTime?
+  lastEventStatus     String?
+  lastEventAt         DateTime?
+  lastEventMessage    String?
+
+  events              FulfillmentEvent[]
+
+  @@index([shop, shipmentStatus])
+  @@index([shop, orderId])
+}
+
+model FulfillmentEvent {
+  id                  String      @id
+  shop                String
+  fulfillmentId       String
+  fulfillment         Fulfillment @relation(fields: [fulfillmentId], references: [id], onDelete: Cascade)
+  orderId             String?
+  status              String      // in_transit, out_for_delivery, delivered, attempted_delivery, failure, ...
+  message             String?
+  happenedAt          DateTime
+  city                String?
+  province            String?
+  country             String?
+  estimatedDeliveryAt DateTime?
+
+  @@index([shop, fulfillmentId, happenedAt])
+}
+
+model Checkout {
+  token               String    @id
+  shop                String
+  checkoutId          String?
+  cartToken           String?
+  createdAt           DateTime
+  updatedAt           DateTime
+  completedAt         DateTime?
+  email               String?
+  customerId          String?
+  customerName        String?
+  totalPrice          Decimal?  @db.Decimal(12, 2)
+  currency            String?
+  itemCount           Int?
+  abandonedCheckoutUrl String?
+  raw                 Json?
+
+  @@index([shop, updatedAt])
+}
+
+/// A generated notice digest (kept so the app can show history and we can tune rules).
+model Digest {
+  id          String    @id @default(cuid())
+  shop        String
+  kind        String    // daily | weekly
+  periodStart DateTime
+  periodEnd   DateTime
+  generatedAt DateTime  @default(now())
+  summary     String?
+  items       Json      // NoticeItem[]
+  sentAt      DateTime?
+  sentTo      String?
+  sendError   String?
+
+  @@index([shop, generatedAt])
+}
