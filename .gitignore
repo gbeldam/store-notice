@@ -31,3 +31,5 @@ pnpm-lock.yaml
 
 # Local previews (contain real order/customer data)
 /previews
+.vercel
+.env*

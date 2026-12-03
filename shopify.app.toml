@@ -3,7 +3,7 @@
 client_id = "aa10c0146ca97e53f5937a7d593ff6cf"
 name = "Store Notice"
 embedded = true
-application_url = "https://shopify.dev/apps/default-app-home"
+application_url = "https://store-notice.vercel.app"
 
 [access_scopes]
 # read_orders: orders, checkouts, abandoned checkouts
@@ -49,11 +49,15 @@ api_version = "2026-10"
   compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
 
 [auth]
-redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
+redirect_urls = [
+  "https://store-notice.vercel.app/auth/callback",
+  "https://store-notice.vercel.app/auth/shopify/callback",
+  "https://store-notice.vercel.app/api/auth/callback"
+]
 
 [pos]
 embedded = false
 
 [build]
 include_config_on_deploy = true
-automatically_update_urls_on_dev = true
+automatically_update_urls_on_dev = false
