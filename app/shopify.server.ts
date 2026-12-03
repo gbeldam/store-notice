@@ -26,8 +26,16 @@ const shopify = shopifyApp({
     // Runs on install and whenever a merchant re-authenticates (e.g. after new scopes).
     afterAuth: async ({ session, admin }) => {
       const shop = session.shop;
-      await syncShopInfo(admin, shop);
-      await ensurePixel(admin, shop);
+      // Always register the shop, even if the Admin API call below fails.
+      await prisma.shop.upsert({ where: { domain: shop }, create: { domain: shop }, update: { uninstalledAt: null } });
+      try {
+        await syncShopInfo(admin, shop);
+        await ensurePixel(admin, shop);
+      } catch (error) {
+        // A 403 here usually means the app's IP allowlist doesn't cover the hosting network.
+        console.error(`[auth] setup for ${shop} failed (check the IP allowlist if this is a 403)`, error);
+        return;
+      }
       // Backfill the last 60 days of orders/fulfillments/abandoned checkouts in the background.
       waitUntil(
         syncAll(admin, shop, { days: 60 }).catch((error) =>

@@ -15,9 +15,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   let shopRow = await db.shop.findUnique({ where: { domain: shop } });
   if (!shopRow || !shopRow.pixelId) {
-    // Covers sessions created before the afterAuth hook existed.
-    await syncShopInfo(admin, shop);
-    await ensurePixel(admin, shop);
+    // Covers installs where setup failed (e.g. IP allowlist) or predates the afterAuth hook.
+    try {
+      await syncShopInfo(admin, shop);
+      await ensurePixel(admin, shop);
+    } catch (error) {
+      console.error(`[app] setup for ${shop} failed`, error);
+    }
     shopRow = await db.shop.findUnique({ where: { domain: shop } });
   }
 
