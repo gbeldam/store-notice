@@ -153,7 +153,10 @@ export default function Tracking() {
                 pointer-events: none; opacity: 0; transform: translateX(0) scale(.97);
                 transition: transform .38s cubic-bezier(.22,1,.36,1), opacity .2s ease; }
               .trk-hl.is-on { opacity: 1; transform: translateX(calc(var(--i) * 100%)) scale(1); }
-              .trk-hl > s-box { display: block; block-size: 100%; }
+              .trk-pill-black { display: inline-flex; align-items: center; padding: 2px 8px;
+                border-radius: 8px; background: #1a1a1a; color: #fff; font-size: 12px;
+                font-weight: 550; line-height: 16px; }
+              .trk-hl > s-box { display: block; block-size: 100%; inline-size: 100%; }
               .trk-rail { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; inline-size: 100%; }
               .trk-rail > .trk-gap { visibility: hidden; }
               /* Overlap neighbouring segments so the rounded bar ends meet with no gap. */
@@ -171,7 +174,7 @@ export default function Tracking() {
                 aria-hidden="true"
                 style={{ "--i": hlIndex ?? 0 } as React.CSSProperties}
               >
-                <s-box background="subdued" borderRadius="base" />
+                <s-box background="subdued" borderRadius="base" blockSize="100%" inlineSize="100%" />
               </div>
               {STAGES.map((st, idx) => {
                 const n = progress.counts[st.key];
@@ -202,7 +205,12 @@ export default function Tracking() {
                           {line(idx < STAGES.length - 1)}
                         </div>
                         {on ? (
-                          <s-badge tone={st.tone} color="strong">{st.label}</s-badge>
+                          st.key === "ordered" ? (
+                            // Polaris badges have no black tone; this one pill is custom by request.
+                            <span className="trk-pill-black">{st.label}</span>
+                          ) : (
+                            <s-badge tone={st.tone} color="strong">{st.label}</s-badge>
+                          )
                         ) : (
                           <s-text type="strong">{st.label}</s-text>
                         )}
