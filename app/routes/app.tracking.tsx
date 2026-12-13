@@ -118,6 +118,9 @@ export default function Tracking() {
   const [hover, setHover] = useState<number | null>(null);
   const selIndex = stage ? STAGES.findIndex((x) => x.key === stage) : -1;
   const hlIndex = hover ?? (selIndex >= 0 ? selIndex : null);
+  // Last place the highlight sat, so it fades in/out where it is instead of sliding in from the left.
+  const [hlPos, setHlPos] = useState(0);
+  if (hlIndex !== null && hlIndex !== hlPos) setHlPos(hlIndex);
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
@@ -150,9 +153,12 @@ export default function Tracking() {
               .trk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; }
               .trk > [role="listitem"] { position: relative; z-index: 1; }
               .trk-hl { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 25%;
-                pointer-events: none; opacity: 0; transform: translateX(0) scale(.97);
-                transition: transform .38s cubic-bezier(.22,1,.36,1), opacity .2s ease; }
-              .trk-hl.is-on { opacity: 1; transform: translateX(calc(var(--i) * 100%)) scale(1); }
+                pointer-events: none; opacity: 0; transform: translateX(calc(var(--i) * 100%));
+                transition: transform .34s cubic-bezier(.22,1,.36,1), opacity .18s ease; }
+              .trk-hl.is-on { opacity: 1; }
+              .trk-step { all: unset; box-sizing: border-box; display: block; inline-size: 100%;
+                padding-block: 1rem; border-radius: .75rem; cursor: pointer; }
+              .trk-step:focus-visible { outline: 2px solid; outline-offset: -2px; }
               .trk-pill-black { display: inline-flex; align-items: center; padding: 2px 8px;
                 border-radius: 8px; background: #1a1a1a; color: #fff; font-size: 12px;
                 font-weight: 550; line-height: 16px; }
@@ -172,7 +178,7 @@ export default function Tracking() {
               <div
                 className={`trk-hl${hlIndex !== null ? " is-on" : ""}`}
                 aria-hidden="true"
-                style={{ "--i": hlIndex ?? 0 } as React.CSSProperties}
+                style={{ "--i": hlPos } as React.CSSProperties}
               >
                 <s-box background="subdued" borderRadius="base" blockSize="100%" inlineSize="100%" />
               </div>
@@ -186,13 +192,13 @@ export default function Tracking() {
                 );
                 return (
                   <div role="listitem" key={st.key} onMouseEnter={() => setHover(idx)}>
-                    <s-clickable
-                      paddingBlock="base"
-                      paddingInline="none"
-                      borderRadius="base"
-                      background="transparent"
-                      inlineSize="100%"
-                      accessibilityLabel={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
+                    <button
+                      type="button"
+                      className="trk-step"
+                      aria-pressed={on}
+                      aria-label={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
+                      onFocus={() => setHover(idx)}
+                      onBlur={() => setHover(null)}
                       onClick={() => setStage(on ? null : st.key)}
                     >
                       <s-stack gap="small-200" alignItems="center">
@@ -216,7 +222,7 @@ export default function Tracking() {
                         )}
                         <s-text color="subdued">{st.hint}</s-text>
                       </s-stack>
-                    </s-clickable>
+                    </button>
                   </div>
                 );
               })}
