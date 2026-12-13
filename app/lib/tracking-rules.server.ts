@@ -323,3 +323,39 @@ export async function shippingStats(shop: string, since: Date, until: Date) {
   const avg = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : null);
   return { shipped: shipped.length, delivered: delivered.length, avgDaysToShip: avg(shipDays), avgDaysInTransit: avg(transitDays) };
 }
+
+export type OrderStage = "ordered" | "shipped" | "inTransit" | "delivered";
+
+// Where each order placed in the window is now: not shipped yet, shipped
+// (label made, no carrier scan), in transit, or delivered. An order with
+// several shipments counts at its least advanced one.
+export async function orderProgress(shop: string, since: Date, until: Date) {
+  const orders = await db.order.findMany({
+    where: { shop, createdAt: { gte: since, lt: until }, cancelledAt: null },
+    select: { id: true },
+  });
+  const fulfillments = await db.fulfillment.findMany({
+    where: {
+      shop,
+      orderId: { in: orders.map((o) => o.id) },
+      NOT: { status: { in: ["cancelled", "error", "failure"] } },
+    },
+    select: { orderId: true, shipmentStatus: true, inTransitAt: true, deliveredAt: true },
+  });
+  const rank: Record<OrderStage, number> = { ordered: 0, shipped: 1, inTransit: 2, delivered: 3 };
+  const stageOf = (f: (typeof fulfillments)[number]): OrderStage =>
+    f.deliveredAt || f.shipmentStatus === "delivered"
+      ? "delivered"
+      : f.inTransitAt || ["in_transit", "out_for_delivery", "attempted_delivery", "ready_for_pickup"].includes(f.shipmentStatus ?? "")
+        ? "inTransit"
+        : "shipped";
+  const byOrder = new Map<string, OrderStage>();
+  for (const f of fulfillments) {
+    const s = stageOf(f);
+    const cur = byOrder.get(f.orderId);
+    if (!cur || rank[s] < rank[cur]) byOrder.set(f.orderId, s);
+  }
+  const counts: Record<OrderStage, number> = { ordered: 0, shipped: 0, inTransit: 0, delivered: 0 };
+  for (const o of orders) counts[byOrder.get(o.id) ?? "ordered"] += 1;
+  return { total: orders.length, counts };
+}
