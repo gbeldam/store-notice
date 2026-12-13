@@ -1,5 +1,6 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useState } from "react";
+import type React from "react";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -94,7 +95,7 @@ function Delta({ now, prev, lowerIsBetter = false, unit = "" }: {
   const good = lowerIsBetter ? diff < 0 : diff > 0;
   const tone = diff === 0 ? "neutral" : good ? "success" : "critical";
   const u = unit && Math.abs(diff) === 1 ? unit.replace(/s$/, "") : unit;
-  return <s-badge tone={tone}>{`${diff > 0 ? "+" : ""}${diff}${u}`}</s-badge>;
+  return <s-badge tone={tone}>{diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}${u}`}</s-badge>;
 }
 
 const STAGES = [
@@ -113,6 +114,10 @@ export default function Tracking() {
   const { notices, week, prevWeek, progress } = useLoaderData<typeof loader>();
   // The stage whose orders are listed under the stage cards.
   const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
+  // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
+  const [hover, setHover] = useState<number | null>(null);
+  const selIndex = stage ? STAGES.findIndex((x) => x.key === stage) : -1;
+  const hlIndex = hover ?? (selIndex >= 0 ? selIndex : null);
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
@@ -142,11 +147,32 @@ export default function Tracking() {
           <>
             {/* Layout-only CSS for the tracker rail; colour, type and states stay Polaris. */}
             <style>{`
-              .trk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+              .trk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; }
+              .trk > [role="listitem"] { position: relative; z-index: 1; }
+              .trk-hl { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 25%;
+                pointer-events: none; opacity: 0; transform: translateX(0) scale(.97);
+                transition: transform .38s cubic-bezier(.22,1,.36,1), opacity .2s ease; }
+              .trk-hl.is-on { opacity: 1; transform: translateX(calc(var(--i) * 100%)) scale(1); }
+              .trk-hl > s-box { display: block; block-size: 100%; }
               .trk-rail { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; inline-size: 100%; }
               .trk-rail > .trk-gap { visibility: hidden; }
+              /* Overlap neighbouring segments so the rounded bar ends meet with no gap. */
+              .trk-rail > :first-child { margin-inline-start: -8px; position: relative; }
+              .trk-rail > :last-child { margin-inline-end: -8px; }
             `}</style>
-            <div className="trk" role="list" aria-label="Where this week's orders are now">
+            <div
+              className="trk"
+              role="list"
+              aria-label="Where this week's orders are now"
+              onMouseLeave={() => setHover(null)}
+            >
+              <div
+                className={`trk-hl${hlIndex !== null ? " is-on" : ""}`}
+                aria-hidden="true"
+                style={{ "--i": hlIndex ?? 0 } as React.CSSProperties}
+              >
+                <s-box background="subdued" borderRadius="base" />
+              </div>
               {STAGES.map((st, idx) => {
                 const n = progress.counts[st.key];
                 const on = stage === st.key;
@@ -156,12 +182,12 @@ export default function Tracking() {
                   </div>
                 );
                 return (
-                  <div role="listitem" key={st.key}>
+                  <div role="listitem" key={st.key} onMouseEnter={() => setHover(idx)}>
                     <s-clickable
                       paddingBlock="base"
                       paddingInline="none"
                       borderRadius="base"
-                      background={on ? "subdued" : "transparent"}
+                      background="transparent"
                       inlineSize="100%"
                       accessibilityLabel={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
                       onClick={() => setStage(on ? null : st.key)}
@@ -175,7 +201,11 @@ export default function Tracking() {
                           </s-box>
                           {line(idx < STAGES.length - 1)}
                         </div>
-                        <s-text type="strong">{st.label}</s-text>
+                        {on ? (
+                          <s-badge tone={st.tone} color="strong">{st.label}</s-badge>
+                        ) : (
+                          <s-text type="strong">{st.label}</s-text>
+                        )}
                         <s-text color="subdued">{st.hint}</s-text>
                       </s-stack>
                     </s-clickable>
