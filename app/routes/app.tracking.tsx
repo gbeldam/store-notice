@@ -98,10 +98,10 @@ function Delta({ now, prev, lowerIsBetter = false, unit = "" }: {
 }
 
 const STAGES = [
-  { key: "ordered", label: "Ordered", hint: "Not shipped yet", tone: "neutral" },
-  { key: "shipped", label: "Shipped", hint: "Label made, waiting for a carrier scan", tone: "info" },
-  { key: "inTransit", label: "In transit", hint: "Moving with the carrier", tone: "info" },
-  { key: "delivered", label: "Delivered", hint: "With the customer", tone: "success" },
+  { key: "ordered", label: "Ordered", hint: "Not shipped yet", tone: "neutral", icon: "order" },
+  { key: "shipped", label: "Shipped", hint: "Label made, waiting for a carrier scan", tone: "info", icon: "package" },
+  { key: "inTransit", label: "In transit", hint: "Moving with the carrier", tone: "info", icon: "delivery" },
+  { key: "delivered", label: "Delivered", hint: "With the customer", tone: "success", icon: "check-circle" },
 ] as const;
 
 const money = (v: number | null, currency: string | null) =>
@@ -140,30 +140,49 @@ export default function Tracking() {
       <s-section heading={`Orders from the last 7 days (${progress.total})`}>
         {progress.total ? (
           <>
-            <s-grid gridTemplateColumns="repeat(auto-fit, minmax(170px, 1fr))" gap="base">
-              {STAGES.map((st) => {
+            {/* Layout-only CSS for the tracker rail; colour, type and states stay Polaris. */}
+            <style>{`
+              .trk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+              .trk-rail { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; inline-size: 100%; }
+              .trk-rail > .trk-gap { visibility: hidden; }
+            `}</style>
+            <div className="trk" role="list" aria-label="Where this week's orders are now">
+              {STAGES.map((st, idx) => {
                 const n = progress.counts[st.key];
                 const on = stage === st.key;
+                const line = (show: boolean) => (
+                  <div className={show ? undefined : "trk-gap"}>
+                    <s-progress value={1} max={1} tone={st.tone} accessibilityLabel="" />
+                  </div>
+                );
                 return (
-                  <s-clickable
-                    key={st.key}
-                    padding="base"
-                    borderRadius="base"
-                    border="base"
-                    background={on ? "subdued" : "transparent"}
-                    accessibilityLabel={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
-                    onClick={() => setStage(on ? null : st.key)}
-                  >
-                    <s-stack gap="small-200">
-                      <s-heading fontSize="large-300">{String(n)}</s-heading>
-                      <s-text type="strong">{st.label}</s-text>
-                      <s-progress value={n} max={progress.total} tone={st.tone} accessibilityLabel={`${st.label}: ${n} of ${progress.total}`} />
-                      <s-text color="subdued">{st.hint}</s-text>
-                    </s-stack>
-                  </s-clickable>
+                  <div role="listitem" key={st.key}>
+                    <s-clickable
+                      paddingBlock="base"
+                      paddingInline="none"
+                      borderRadius="base"
+                      background={on ? "subdued" : "transparent"}
+                      inlineSize="100%"
+                      accessibilityLabel={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
+                      onClick={() => setStage(on ? null : st.key)}
+                    >
+                      <s-stack gap="small-200" alignItems="center">
+                        <s-heading fontSize="large-300">{String(n)}</s-heading>
+                        <div className="trk-rail">
+                          {line(idx > 0)}
+                          <s-box paddingInline="small-200">
+                            <s-icon type={st.icon} tone={st.tone === "neutral" ? "neutral" : st.tone} />
+                          </s-box>
+                          {line(idx < STAGES.length - 1)}
+                        </div>
+                        <s-text type="strong">{st.label}</s-text>
+                        <s-text color="subdued">{st.hint}</s-text>
+                      </s-stack>
+                    </s-clickable>
+                  </div>
                 );
               })}
-            </s-grid>
+            </div>
             {stage && (
               <s-stack gap="small-200" paddingBlockStart="base">
                 <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
