@@ -1,7 +1,5 @@
-import { useEffect } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
-import { useAppBridge } from "@shopify/app-bridge-react";
+import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -112,48 +110,31 @@ const STAGES = [
 ] as const;
 
 export default function Tracking() {
-  const { notices, week, prevWeek, progress, digestEmail } = useLoaderData<typeof loader>();
-  const fetcher = useFetcher<typeof action>();
-  const shopify = useAppBridge();
-  const busy = fetcher.state !== "idle";
-
-  useEffect(() => {
-    if (fetcher.data?.message) shopify.toast.show(fetcher.data.message, { isError: !fetcher.data.ok });
-  }, [fetcher.data, shopify]);
-
+  const { notices, week, prevWeek, progress } = useLoaderData<typeof loader>();
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
   return (
     <s-page heading="Order tracking">
-      <s-button
-        slot="primary-action"
-        loading={busy ? true : undefined}
-        disabled={!digestEmail ? true : undefined}
-        onClick={() => fetcher.submit({ intent: "send", kind: "daily" }, { method: "POST" })}
-      >
-        Send today's digest
-      </s-button>
-      <s-button
-        slot="secondary-actions"
-        onClick={() => fetcher.submit({ intent: "build", kind: "weekly" }, { method: "POST" })}
-      >
-        Build weekly digest
-      </s-button>
-
       <style>{`
         .tr-metric { font-size: 32px; line-height: 40px; font-weight: 650; letter-spacing: -0.02em; color: #1a1c1f; }
         .tr-delta { font-size: 13px; font-weight: 600; }
         .tr-delta.is-up { color: #0c7a43; }
         .tr-delta.is-down { color: #c4290e; }
         .tr-delta-note { font-weight: 450; color: #6b6e74; }
-        .tr-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: #eceef1; gap: 2px; }
-        .tr-bar span { min-width: 6px; transition: flex-grow .5s cubic-bezier(.22,1,.36,1); }
-        .tr-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
-        .tr-stage { display: flex; flex-direction: column; gap: 2px; }
-        .tr-stage-head { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #4a4d52; }
-        .tr-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; }
-        .tr-stage b { font-size: 24px; line-height: 30px; font-weight: 650; color: #1a1c1f; }
-        .tr-stage small { font-size: 12px; color: #6b6e74; }
+        .tr-line { list-style: none; margin: 0; padding: 0; display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; }
+        .tr-line::before { content: ""; position: absolute; left: 12.5%; right: 12.5%; top: 47px;
+          height: 2px; border-radius: 2px;
+          background: linear-gradient(90deg, #b8c0cc, #7fa4e0 33%, #3d6fd1 66%, #1f9d62); }
+        .tr-step { position: relative; display: flex; flex-direction: column; align-items: center;
+          gap: 4px; text-align: center; padding: 0 8px; }
+        .tr-step b { font-size: 28px; line-height: 34px; font-weight: 650; letter-spacing: -0.02em; color: #1a1c1f; }
+        .tr-step:not(.has) b { color: #a3a7ad; }
+        .tr-node { width: 14px; height: 14px; border-radius: 999px; margin: 3px 0 6px;
+          box-shadow: 0 0 0 4px #fff, 0 1px 3px rgba(30,50,90,.25); }
+        .tr-step:not(.has) .tr-node { opacity: .45; }
+        .tr-step-label { font-size: 13px; font-weight: 600; color: #303236; }
+        .tr-step small { font-size: 12px; color: #6b6e74; }
         .tr-s-ordered { background: #b8c0cc; }
         .tr-s-shipped { background: #7fa4e0; }
         .tr-s-inTransit { background: #3d6fd1; }
@@ -182,25 +163,16 @@ export default function Tracking() {
       <s-section heading={`Orders from the last 7 days (${progress.total})`}>
         {progress.total ? (
           <>
-            <div className="tr-bar" role="img" aria-label={STAGES.map((st) => `${st.label} ${progress.counts[st.key]}`).join(", ")}>
-              {STAGES.map((st) =>
-                progress.counts[st.key] ? (
-                  <span key={st.key} className={`tr-s-${st.key}`} style={{ flexGrow: progress.counts[st.key] }} />
-                ) : null,
-              )}
-            </div>
-            <div className="tr-stages">
+            <ol className="tr-line" aria-label="Where this week's orders are now">
               {STAGES.map((st) => (
-                <div key={st.key} className="tr-stage">
-                  <span className="tr-stage-head">
-                    <i className={`tr-dot tr-s-${st.key}`} />
-                    {st.label}
-                  </span>
+                <li key={st.key} className={`tr-step${progress.counts[st.key] ? " has" : ""}`}>
                   <b>{progress.counts[st.key]}</b>
+                  <i className={`tr-node tr-s-${st.key}`} aria-hidden="true" />
+                  <span className="tr-step-label">{st.label}</span>
                   <small>{st.hint}</small>
-                </div>
+                </li>
               ))}
-            </div>
+            </ol>
           </>
         ) : (
           <s-paragraph color="subdued">No orders in the last 7 days.</s-paragraph>
