@@ -332,7 +332,8 @@ export type OrderStage = "ordered" | "shipped" | "inTransit" | "delivered";
 export async function orderProgress(shop: string, since: Date, until: Date) {
   const orders = await db.order.findMany({
     where: { shop, createdAt: { gte: since, lt: until }, cancelledAt: null },
-    select: { id: true },
+    select: { id: true, name: true, createdAt: true, customerName: true, totalPrice: true, currency: true, itemCount: true },
+    orderBy: { createdAt: "desc" },
   });
   const fulfillments = await db.fulfillment.findMany({
     where: {
@@ -340,7 +341,7 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
       orderId: { in: orders.map((o) => o.id) },
       NOT: { status: { in: ["cancelled", "error", "failure"] } },
     },
-    select: { orderId: true, shipmentStatus: true, inTransitAt: true, deliveredAt: true },
+    select: { orderId: true, shipmentStatus: true, inTransitAt: true, deliveredAt: true, trackingCompany: true, trackingNumber: true, trackingUrl: true },
   });
   const rank: Record<OrderStage, number> = { ordered: 0, shipped: 1, inTransit: 2, delivered: 3 };
   const stageOf = (f: (typeof fulfillments)[number]): OrderStage =>
@@ -349,13 +350,31 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
       : f.inTransitAt || ["in_transit", "out_for_delivery", "attempted_delivery", "ready_for_pickup"].includes(f.shipmentStatus ?? "")
         ? "inTransit"
         : "shipped";
-  const byOrder = new Map<string, OrderStage>();
+  const byOrder = new Map<string, { stage: OrderStage; f: (typeof fulfillments)[number] }>();
   for (const f of fulfillments) {
     const s = stageOf(f);
     const cur = byOrder.get(f.orderId);
-    if (!cur || rank[s] < rank[cur]) byOrder.set(f.orderId, s);
+    if (!cur || rank[s] < rank[cur.stage]) byOrder.set(f.orderId, { stage: s, f });
   }
   const counts: Record<OrderStage, number> = { ordered: 0, shipped: 0, inTransit: 0, delivered: 0 };
-  for (const o of orders) counts[byOrder.get(o.id) ?? "ordered"] += 1;
-  return { total: orders.length, counts };
+  const list = orders.map((o) => {
+    const hit = byOrder.get(o.id);
+    const stage = hit?.stage ?? "ordered";
+    counts[stage] += 1;
+    return {
+      id: o.id,
+      name: o.name,
+      stage,
+      createdAt: o.createdAt.toISOString(),
+      customerName: o.customerName,
+      total: o.totalPrice ? Number(o.totalPrice) : null,
+      currency: o.currency,
+      itemCount: o.itemCount,
+      carrier: hit?.f.trackingCompany ?? null,
+      trackingNumber: hit?.f.trackingNumber ?? null,
+      trackingUrl: hit?.f.trackingUrl ?? null,
+      adminUrl: adminOrderUrl(shop, o.id),
+    };
+  });
+  return { total: orders.length, counts, orders: list };
 }

@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
+import { useState } from "react";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -88,59 +89,35 @@ function Delta({ now, prev, lowerIsBetter = false, unit = "" }: {
   lowerIsBetter?: boolean;
   unit?: string;
 }) {
-  if (now === null || prev === null) {
-    return <s-text color="subdued">No data for previous 7 days</s-text>;
-  }
+  if (now === null || prev === null) return null;
   const diff = Math.round((now - prev) * 10) / 10;
-  if (diff === 0) return <s-text color="subdued">No change vs previous 7 days</s-text>;
   const good = lowerIsBetter ? diff < 0 : diff > 0;
-  return (
-    <span className={`tr-delta ${good ? "is-up" : "is-down"}`}>
-      {`${diff > 0 ? "+" : ""}${diff}${unit}`}
-      <span className="tr-delta-note"> vs previous 7 days</span>
-    </span>
-  );
+  const tone = diff === 0 ? "neutral" : good ? "success" : "critical";
+  const u = unit && Math.abs(diff) === 1 ? unit.replace(/s$/, "") : unit;
+  return <s-badge tone={tone}>{`${diff > 0 ? "+" : ""}${diff}${u}`}</s-badge>;
 }
 
 const STAGES = [
-  { key: "ordered", label: "Ordered", hint: "Not shipped yet" },
-  { key: "shipped", label: "Shipped", hint: "Label made, waiting for a carrier scan" },
-  { key: "inTransit", label: "In transit", hint: "Moving with the carrier" },
-  { key: "delivered", label: "Delivered", hint: "With the customer" },
+  { key: "ordered", label: "Ordered", hint: "Not shipped yet", tone: "neutral" },
+  { key: "shipped", label: "Shipped", hint: "Label made, waiting for a carrier scan", tone: "info" },
+  { key: "inTransit", label: "In transit", hint: "Moving with the carrier", tone: "info" },
+  { key: "delivered", label: "Delivered", hint: "With the customer", tone: "success" },
 ] as const;
+
+const money = (v: number | null, currency: string | null) =>
+  v === null ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: currency ?? "USD" }).format(v);
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export default function Tracking() {
   const { notices, week, prevWeek, progress } = useLoaderData<typeof loader>();
+  // The stage whose orders are listed under the stage cards.
+  const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
+  const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
   return (
     <s-page heading="Order tracking">
-      <style>{`
-        .tr-metric { font-size: 32px; line-height: 40px; font-weight: 650; letter-spacing: -0.02em; color: #1a1c1f; }
-        .tr-delta { font-size: 13px; font-weight: 600; }
-        .tr-delta.is-up { color: #0c7a43; }
-        .tr-delta.is-down { color: #c4290e; }
-        .tr-delta-note { font-weight: 450; color: #6b6e74; }
-        .tr-line { list-style: none; margin: 0; padding: 0; display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; }
-        .tr-line::before { content: ""; position: absolute; left: 12.5%; right: 12.5%; top: 47px;
-          height: 2px; border-radius: 2px;
-          background: linear-gradient(90deg, #b8c0cc, #7fa4e0 33%, #3d6fd1 66%, #1f9d62); }
-        .tr-step { position: relative; display: flex; flex-direction: column; align-items: center;
-          gap: 4px; text-align: center; padding: 0 8px; }
-        .tr-step b { font-size: 28px; line-height: 34px; font-weight: 650; letter-spacing: -0.02em; color: #1a1c1f; }
-        .tr-step:not(.has) b { color: #a3a7ad; }
-        .tr-node { width: 14px; height: 14px; border-radius: 999px; margin: 3px 0 6px;
-          box-shadow: 0 0 0 4px #fff, 0 1px 3px rgba(30,50,90,.25); }
-        .tr-step:not(.has) .tr-node { opacity: .45; }
-        .tr-step-label { font-size: 13px; font-weight: 600; color: #303236; }
-        .tr-step small { font-size: 12px; color: #6b6e74; }
-        .tr-s-ordered { background: #b8c0cc; }
-        .tr-s-shipped { background: #7fa4e0; }
-        .tr-s-inTransit { background: #3d6fd1; }
-        .tr-s-delivered { background: #1f9d62; }
-      `}</style>
-
       <s-section heading="Last 7 days">
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(170px, 1fr))" gap="base">
           {[
@@ -151,8 +128,8 @@ export default function Tracking() {
           ].map((m) => (
             <s-box key={m.label} padding="base" borderWidth="base" borderRadius="base">
               <s-stack gap="small-200">
+                <s-heading fontSize="large-300">{m.now === null ? "–" : String(m.now)}</s-heading>
                 <s-text color="subdued">{m.label}</s-text>
-                <span className="tr-metric">{m.now ?? "–"}</span>
                 <Delta now={m.now} prev={m.prev} unit={m.unit} lowerIsBetter={m.lower} />
               </s-stack>
             </s-box>
@@ -163,16 +140,66 @@ export default function Tracking() {
       <s-section heading={`Orders from the last 7 days (${progress.total})`}>
         {progress.total ? (
           <>
-            <ol className="tr-line" aria-label="Where this week's orders are now">
-              {STAGES.map((st) => (
-                <li key={st.key} className={`tr-step${progress.counts[st.key] ? " has" : ""}`}>
-                  <b>{progress.counts[st.key]}</b>
-                  <i className={`tr-node tr-s-${st.key}`} aria-hidden="true" />
-                  <span className="tr-step-label">{st.label}</span>
-                  <small>{st.hint}</small>
-                </li>
-              ))}
-            </ol>
+            <s-grid gridTemplateColumns="repeat(auto-fit, minmax(170px, 1fr))" gap="base">
+              {STAGES.map((st) => {
+                const n = progress.counts[st.key];
+                const on = stage === st.key;
+                return (
+                  <s-clickable
+                    key={st.key}
+                    padding="base"
+                    borderRadius="base"
+                    border="base"
+                    background={on ? "subdued" : "transparent"}
+                    accessibilityLabel={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
+                    onClick={() => setStage(on ? null : st.key)}
+                  >
+                    <s-stack gap="small-200">
+                      <s-heading fontSize="large-300">{String(n)}</s-heading>
+                      <s-text type="strong">{st.label}</s-text>
+                      <s-progress value={n} max={progress.total} tone={st.tone} accessibilityLabel={`${st.label}: ${n} of ${progress.total}`} />
+                      <s-text color="subdued">{st.hint}</s-text>
+                    </s-stack>
+                  </s-clickable>
+                );
+              })}
+            </s-grid>
+            {stage && (
+              <s-stack gap="small-200" paddingBlockStart="base">
+                <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
+                  <s-heading>{`${STAGES.find((x) => x.key === stage)!.label} · ${shown.length} order${shown.length === 1 ? "" : "s"}`}</s-heading>
+                  <s-button variant="tertiary" icon="x" accessibilityLabel="Close order list" onClick={() => setStage(null)} />
+                </s-stack>
+                {shown.length ? (
+                  <s-table>
+                    <s-table-header-row>
+                      <s-table-header listSlot="primary">Order</s-table-header>
+                      <s-table-header listSlot="secondary">Customer</s-table-header>
+                      <s-table-header>Ordered</s-table-header>
+                      <s-table-header format="numeric">Items</s-table-header>
+                      <s-table-header>Carrier</s-table-header>
+                      <s-table-header format="currency">Total</s-table-header>
+                    </s-table-header-row>
+                    <s-table-body>
+                      {shown.map((o) => (
+                        <s-table-row key={o.id} clickDelegate={`tr-order-${o.id}`}>
+                          <s-table-cell>
+                            <s-link id={`tr-order-${o.id}`} href={o.adminUrl} target="_top">{o.name}</s-link>
+                          </s-table-cell>
+                          <s-table-cell>{o.customerName ?? "No customer"}</s-table-cell>
+                          <s-table-cell>{shortDate(o.createdAt)}</s-table-cell>
+                          <s-table-cell>{o.itemCount ?? ""}</s-table-cell>
+                          <s-table-cell>{o.carrier ?? ""}</s-table-cell>
+                          <s-table-cell>{money(o.total, o.currency)}</s-table-cell>
+                        </s-table-row>
+                      ))}
+                    </s-table-body>
+                  </s-table>
+                ) : (
+                  <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
+                )}
+              </s-stack>
+            )}
           </>
         ) : (
           <s-paragraph color="subdued">No orders in the last 7 days.</s-paragraph>
