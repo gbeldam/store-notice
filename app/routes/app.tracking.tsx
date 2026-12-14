@@ -1,10 +1,10 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { orderProgress, rulesFor, shippingDaily, shippingStats, trackingNotices } from "../lib/tracking-rules.server";
+import { businessDaysBetween, orderProgress, rulesFor, shippingStats, trackingNotices } from "../lib/tracking-rules.server";
 import { buildDigest, sendDigest, type DigestKind } from "../lib/digest.server";
 import { SECTION_LABELS, type NoticeItem, type Severity } from "../lib/notices";
 import { syncAll } from "../lib/sync.server";
@@ -18,20 +18,28 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shopRow = await db.shop.findUnique({ where: { domain: shop } });
 
   const weekAgo = new Date(now.getTime() - 7 * DAY);
-  const [notices, week, prevWeek, progress, daily] = await Promise.all([
+  const [notices, week, prevWeek, progress] = await Promise.all([
     trackingNotices(shop, { now, since: new Date(now.getTime() - DAY), rules: rulesFor(shopRow?.rules) }),
     shippingStats(shop, weekAgo, now),
     shippingStats(shop, new Date(now.getTime() - 14 * DAY), weekAgo),
     orderProgress(shop, weekAgo, now),
-    shippingDaily(shop, weekAgo, 7),
   ]);
+
+  // Flag rows that are running behind, using the same thresholds as the notices.
+  const rules = rulesFor(shopRow?.rules);
+  const orders = progress.orders.map((o) => {
+    let late = false;
+    if (o.stage === "ordered") late = businessDaysBetween(new Date(o.createdAt), now) >= rules.unshippedBusinessDays;
+    else if (o.stage === "shipped" && o.shippedAt) late = businessDaysBetween(new Date(o.shippedAt), now) >= rules.noScanBusinessDays;
+    else if (o.stage === "inTransit" && o.shippedAt) late = (now.getTime() - new Date(o.shippedAt).getTime()) / DAY >= rules.stalledDays;
+    return { ...o, late };
+  });
 
   return {
     notices,
     week,
     prevWeek,
-    progress,
-    daily,
+    progress: { ...progress, orders },
     digestEmail: shopRow?.digestEmail ?? null,
   };
 };
@@ -84,8 +92,7 @@ function Notice({ item }: { item: NoticeItem }) {
 }
 
 // Change from the previous period, coloured by whether it's good (a drop is good for
-// "days" metrics), with a 7-day sparkline. The sparkline strokes with currentColor so it
-// takes the Polaris text tone it sits in.
+// "days" metrics). Shown as a Polaris badge next to the value.
 function deltaOf(now: number | null, prev: number | null, lowerIsBetter: boolean) {
   if (now === null || prev === null) return null;
   const diff = Math.round((now - prev) * 10) / 10;
@@ -94,46 +101,6 @@ function deltaOf(now: number | null, prev: number | null, lowerIsBetter: boolean
   return { tone, label: diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}` };
 }
 
-// Custom sparkline (by request): smooth curve, rounded ends, and a left-to-right fade from a
-// light tint to the full colour, like the Shopify analytics trend glyph.
-const SPARK = {
-  success: ["#a6e3a1", "#36a852"],
-  critical: ["#f5b1a6", "#d4442f"],
-  neutral: ["#c9ccd1", "#8a8f98"],
-} as const;
-
-function Sparkline({ values, tone }: { values: (number | null)[]; tone: keyof typeof SPARK }) {
-  const pts = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
-  const gid = `spark${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  if (pts.length < 2) return null;
-  const W = 30, H = 18, P = 2;
-  const ys = pts.map((p) => p[1]);
-  const min = Math.min(...ys), max = Math.max(...ys);
-  const xy = pts.map(([i, v]) => [
-    P + (i / (values.length - 1)) * (W - P * 2),
-    max === min ? H / 2 : P + (1 - (v - min) / (max - min)) * (H - P * 2),
-  ]);
-  // Catmull-Rom through the points, as cubic Béziers, for a soft line.
-  let d = `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`;
-  for (let k = 0; k < xy.length - 1; k++) {
-    const p0 = xy[k - 1] ?? xy[k], p1 = xy[k], p2 = xy[k + 1], p3 = xy[k + 2] ?? p2;
-    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
-    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
-    d += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
-  }
-  const [from, to] = SPARK[tone];
-  return (
-    <svg className="trk-spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
-      <defs>
-        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor={from} />
-          <stop offset="1" stopColor={to} />
-        </linearGradient>
-      </defs>
-      <path d={d} fill="none" stroke={`url(#${gid})`} strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 const STAGES = [
   { key: "ordered", label: "Ordered", hint: "Not shipped yet", tone: "neutral", icon: "order" },
@@ -144,11 +111,17 @@ const STAGES = [
 
 const money = (v: number | null, currency: string | null) =>
   v === null ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: currency ?? "USD" }).format(v);
+// Whole days between two dates (to = now when null), as "Today", "1 day", "3 days".
+const dayCount = (fromIso: string, toIso: string | null) => {
+  const ms = (toIso ? new Date(toIso).getTime() : Date.now()) - new Date(fromIso).getTime();
+  const d = Math.max(0, Math.floor(ms / 86_400_000));
+  return d === 0 ? "Today" : `${d} day${d === 1 ? "" : "s"}`;
+};
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export default function Tracking() {
-  const { notices, week, prevWeek, progress, daily } = useLoaderData<typeof loader>();
+  const { notices, week, prevWeek, progress } = useLoaderData<typeof loader>();
   // The stage whose orders are listed under the stage cards.
   const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
@@ -199,8 +172,6 @@ export default function Tracking() {
               .trk-hl.is-on { opacity: 1; }
               .trk-pill { display: inline-flex; will-change: transform; }
               .trk-metric-row { display: flex; align-items: center; gap: .75rem; white-space: nowrap; }
-              .trk-trend { display: inline-flex; align-items: center; gap: .375rem; white-space: nowrap; }
-              .trk-spark { display: block; flex: none; }
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
               .trk-rows.is-open { animation: trk-wipe .5s cubic-bezier(.16,1,.3,1) both; }
@@ -221,9 +192,11 @@ export default function Tracking() {
               .trk-step { all: unset; box-sizing: border-box; display: block; inline-size: 100%;
                 padding-block: 1rem; border-radius: .75rem; cursor: pointer; }
               .trk-step:focus-visible { outline: 2px solid; outline-offset: -2px; }
-              .trk-pill-black { display: inline-flex; align-items: center; padding: 2px 8px;
-                border-radius: 8px; background: #1a1a1a; color: #fff; font-size: 12px;
-                font-weight: 600; line-height: 16px; }
+              .trk-pill-c { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 8px;
+                font-size: 12px; font-weight: 650; line-height: 16px; white-space: nowrap; }
+              .trk-pill-ordered { background: #1a1a1a; color: #fff; }
+              .trk-pill-shipped, .trk-pill-inTransit { background: #a8dcf5; color: #00476b; }
+              .trk-pill-delivered { background: #9ee37a; color: #0b4a26; }
               .trk-hl > s-box { display: block; block-size: 100%; inline-size: 100%; }
               .trk-rail { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; inline-size: 100%; }
               .trk-rail > .trk-gap { visibility: hidden; }
@@ -238,10 +211,10 @@ export default function Tracking() {
       <s-section heading="Shipments">
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
           {[
-            { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped, days: daily.shipped },
-            { label: "Delivered", hint: "Packages that reached customers", now: week.delivered, prev: prevWeek.delivered, days: daily.delivered },
-            { label: "Avg. days to ship", hint: "From order to shipping label", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, days: daily.avgDaysToShip, lower: true },
-            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, days: daily.avgDaysInTransit, lower: true },
+            { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped },
+            { label: "Delivered", hint: "Packages that reached customers", now: week.delivered, prev: prevWeek.delivered },
+            { label: "Avg. days to ship", hint: "From order to shipping label", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, lower: true },
+            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, lower: true },
           ].map((m) => {
             const d = deltaOf(m.now, m.prev, !!m.lower);
             return (
@@ -249,17 +222,10 @@ export default function Tracking() {
                 <s-stack gap="small-300">
                   <div className="trk-metric-row">
                     <s-heading fontSize="large-300">{m.now === null ? "–" : String(m.now)}</s-heading>
-                    {d && (
-                      <s-text tone={d.tone} color={d.tone === "neutral" ? "subdued" : "base"} fontSize="large" fontWeight="medium">
-                        <span className="trk-trend">
-                          <Sparkline values={m.days} tone={d.tone} />
-                          {d.label}
-                        </span>
-                      </s-text>
-                    )}
+                    {d && <s-badge tone={d.tone}>{d.label}</s-badge>}
                   </div>
                   <s-stack gap="small-500">
-                    <s-text type="strong">{m.label}</s-text>
+                    <s-text type="strong" fontWeight="semibold">{m.label}</s-text>
                     <s-text color="subdued">{m.hint}</s-text>
                   </s-stack>
                 </s-stack>
@@ -323,14 +289,8 @@ export default function Tracking() {
                         </div>
                         {on ? (
                           <span className="trk-pill" data-pill="">
-                          {st.key === "ordered" ? (
-                            // Polaris badges have no black tone; this one pill is custom by request.
-                            <span className="trk-pill-black">{st.label}</span>
-                          ) : (
-                            <s-badge tone={st.tone} color="strong">
-                              <s-text fontWeight="semibold">{st.label}</s-text>
-                            </s-badge>
-                          )}
+                          {/* Custom pill (by request): Polaris badges can't take a bolder weight. */}
+                          <span className={`trk-pill-c trk-pill-${st.key}`}>{st.label}</span>
                           </span>
                         ) : (
                           <s-text type="strong" fontWeight="semibold">{st.label}</s-text>
@@ -344,11 +304,7 @@ export default function Tracking() {
             </div>
             {stage && (
               <div className="trk-list">
-              <s-stack gap="small-200" paddingBlockStart="base">
-                <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
-                  <s-heading>{`${STAGES.find((x) => x.key === stage)!.label} · ${shown.length} order${shown.length === 1 ? "" : "s"}`}</s-heading>
-                  <s-button variant="tertiary" icon="x" accessibilityLabel="Close order list" onClick={() => setStage(null)} />
-                </s-stack>
+              <s-box paddingBlockStart="base">
                 {shown.length ? (
                   <div key={stage} className={`trk-rows is-${listAnim}`}>
                   <s-table>
@@ -356,8 +312,12 @@ export default function Tracking() {
                       <s-table-header listSlot="primary">Order</s-table-header>
                       <s-table-header listSlot="secondary">Customer</s-table-header>
                       <s-table-header>Ordered</s-table-header>
+                      {stage === "ordered" && <s-table-header>Days since ordered</s-table-header>}
+                      {(stage === "shipped" || stage === "inTransit") && <s-table-header>Shipped</s-table-header>}
+                      {(stage === "shipped" || stage === "inTransit") && <s-table-header>Days since shipped</s-table-header>}
+                      {stage === "delivered" && <s-table-header>Days to delivery</s-table-header>}
                       <s-table-header format="numeric">Items</s-table-header>
-                      <s-table-header>Carrier</s-table-header>
+                      {stage !== "ordered" && <s-table-header>Tracking</s-table-header>}
                       <s-table-header format="currency">Total</s-table-header>
                     </s-table-header-row>
                     <s-table-body>
@@ -368,8 +328,42 @@ export default function Tracking() {
                           </s-table-cell>
                           <s-table-cell>{o.customerName ?? "No customer"}</s-table-cell>
                           <s-table-cell>{shortDate(o.createdAt)}</s-table-cell>
+                          {stage === "ordered" && (
+                            <s-table-cell>
+                              <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.createdAt, null)}</s-badge>
+                            </s-table-cell>
+                          )}
+                          {(stage === "shipped" || stage === "inTransit") && (
+                            <s-table-cell>{o.shippedAt ? shortDate(o.shippedAt) : ""}</s-table-cell>
+                          )}
+                          {(stage === "shipped" || stage === "inTransit") && (
+                            <s-table-cell>
+                              {o.shippedAt && (
+                                <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.shippedAt, null)}</s-badge>
+                              )}
+                            </s-table-cell>
+                          )}
+                          {stage === "delivered" && (
+                            <s-table-cell>
+                              {o.deliveredAt && <s-badge tone="success">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>}
+                            </s-table-cell>
+                          )}
                           <s-table-cell>{o.itemCount ?? ""}</s-table-cell>
-                          <s-table-cell>{o.carrier ?? ""}</s-table-cell>
+                          {stage !== "ordered" && (
+                            <s-table-cell>
+                              {o.trackingNumber ? (
+                                o.trackingUrl ? (
+                                  <s-link href={o.trackingUrl} target="_blank" accessibilityLabel={`Track ${o.trackingNumber} on ${o.carrier ?? "the carrier site"}`}>
+                                    {`${o.carrier ? `${o.carrier} ` : ""}${o.trackingNumber}`}
+                                  </s-link>
+                                ) : (
+                                  `${o.carrier ? `${o.carrier} ` : ""}${o.trackingNumber}`
+                                )
+                              ) : (
+                                o.carrier ?? ""
+                              )}
+                            </s-table-cell>
+                          )}
                           <s-table-cell>{money(o.total, o.currency)}</s-table-cell>
                         </s-table-row>
                       ))}
@@ -379,7 +373,7 @@ export default function Tracking() {
                 ) : (
                   <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
                 )}
-              </s-stack>
+              </s-box>
               </div>
             )}
           </>

@@ -341,7 +341,7 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
       orderId: { in: orders.map((o) => o.id) },
       NOT: { status: { in: ["cancelled", "error", "failure"] } },
     },
-    select: { orderId: true, shipmentStatus: true, inTransitAt: true, deliveredAt: true, trackingCompany: true, trackingNumber: true, trackingUrl: true },
+    select: { orderId: true, createdAt: true, shipmentStatus: true, inTransitAt: true, deliveredAt: true, trackingCompany: true, trackingNumber: true, trackingUrl: true },
   });
   const rank: Record<OrderStage, number> = { ordered: 0, shipped: 1, inTransit: 2, delivered: 3 };
   const stageOf = (f: (typeof fulfillments)[number]): OrderStage =>
@@ -373,6 +373,8 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
       carrier: hit?.f.trackingCompany ?? null,
       trackingNumber: hit?.f.trackingNumber ?? null,
       trackingUrl: hit?.f.trackingUrl ?? null,
+      shippedAt: hit?.f.createdAt.toISOString() ?? null,
+      deliveredAt: hit?.f.deliveredAt?.toISOString() ?? null,
       adminUrl: adminOrderUrl(shop, o.id),
     };
   });
