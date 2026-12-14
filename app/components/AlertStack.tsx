@@ -62,20 +62,38 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
         .als-deck.is-stacked .als-card:not(:first-child) { overflow: hidden; block-size: var(--h);
           transform: translateY(calc(var(--k) * 8px)) scale(calc(1 - var(--k) * .035)); pointer-events: none; }
         .als-deck.is-stacked .als-card:nth-child(n+4) { opacity: 0; }
+        /* Each card further down the deck is a touch darker, so the layers read as a stack. */
+        .als-deck.is-stacked .als-card:not(:first-child) { filter: brightness(calc(1 - var(--k) * .07)); }
         .als-deck.is-stacked:hover .als-card:not(:first-child) {
           transform: translateY(calc(var(--k) * 11px)) scale(calc(1 - var(--k) * .035)); }
         .als-deck.is-open { display: flex; flex-direction: column; gap: .5rem; }
         .als-deck.is-open .als-card:not(:first-child) { animation: als-in .42s cubic-bezier(.22,1,.36,1) both;
           animation-delay: calc(min(var(--k), 6) * 45ms); }
         @keyframes als-in { from { opacity: 0; transform: translateY(-12px) scale(.98); } to { opacity: 1; transform: none; } }
-        .als-foot { display: flex; justify-content: flex-end; padding-block-start: .25rem; }
+        .als { position: relative; }
+        /* Hover hint under the stack, centred; "Show less" sits in the same spot when open. */
+        .als-tip { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 50%; z-index: 5;
+          transform: translate(-50%, -4px); opacity: 0; pointer-events: none; white-space: nowrap;
+          padding: .25rem .5rem; border-radius: .5rem; background: #303030; color: #fff;
+          font-size: .75rem; line-height: 1rem; font-weight: 550; box-shadow: 0 4px 12px rgba(26,26,26,.18);
+          transition: opacity .16s ease, transform .2s cubic-bezier(.22,1,.36,1); transition-delay: 0s; }
+        .als-deck.is-stacked:hover + .als-tip { opacity: 1; transform: translate(-50%, 0); transition-delay: .35s; }
+        .als-foot { display: flex; justify-content: center; padding-block-start: .25rem; }
         @media (prefers-reduced-motion: reduce) { .als-card { transition: none; animation: none !important; } }
       `}</style>
-      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
         className={`als-deck ${stacked ? "is-stacked" : "is-open"}`}
         style={{ "--n": list.length - 1, "--h": topH ? `${topH}px` : "auto" } as React.CSSProperties}
         onClick={unfold}
+        role={stacked ? "button" : undefined}
+        tabIndex={stacked ? 0 : undefined}
+        aria-label={stacked ? `Show all ${list.length} alerts` : undefined}
+        onKeyDown={(e) => {
+          if (stacked && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
       >
         {list.map((a, k) => (
           <div
@@ -106,10 +124,15 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
           </div>
         ))}
       </div>
-      {list.length > 1 && (
+      {stacked && (
+        <div className="als-tip" role="tooltip">
+          {`Show all ${list.length} alerts`}
+        </div>
+      )}
+      {open && list.length > 1 && (
         <div className="als-foot">
-          <s-button variant="tertiary" icon={open ? "chevron-up" : "chevron-down"} onClick={() => setOpen(!open)}>
-            {open ? "Show less" : `Show all ${list.length} alerts`}
+          <s-button variant="tertiary" icon="chevron-up" onClick={() => setOpen(false)}>
+            Show less
           </s-button>
         </div>
       )}

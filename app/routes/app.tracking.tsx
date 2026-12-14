@@ -1,6 +1,6 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useLayoutEffect, useRef, useState } from "react";
-import { useFetcher, useLoaderData, useSearchParams } from "react-router";
+import { Suspense, useLayoutEffect, useRef, useState } from "react";
+import { Await, useFetcher, useLoaderData, useSearchParams } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { AlertStack } from "../components/AlertStack";
 import { CarrierMark } from "../components/CarrierMark";
@@ -60,11 +60,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const weekAgo = new Date(now.getTime() - 7 * DAY);
   const period = periodFor(range, now, shopRow?.timezone ?? "UTC");
-  const [{ alerts, hiddenIds }, week, prevWeek] = await Promise.all([
-    trackerAlerts(shop, { now, rules }),
-    shippingStats(shop, period.start, now),
-    shippingStats(shop, period.prevStart, period.prevEnd),
-  ]);
+  // Metrics stream in after the page renders (skeleton meanwhile), so they never hold up the tracker.
+  const metrics = Promise.all([shippingStats(shop, period.start, now), shippingStats(shop, period.prevStart, period.prevEnd)]);
+  const { alerts, hiddenIds } = await trackerAlerts(shop, { now, rules });
   // Tracker: every order from the lookback window that's still in play, plus anything
   // delivered in the last 7 days.
   const progress = await orderProgress(shop, new Date(now.getTime() - rules.lookbackDays * DAY), now, {
@@ -79,15 +77,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     else if (o.stage === "shipped" && o.shippedAt) late = businessDaysBetween(new Date(o.shippedAt), now) >= rules.noScanBusinessDays;
     else if (o.stage === "inTransit" && o.shippedAt) late = (now.getTime() - new Date(o.shippedAt).getTime()) / DAY >= rules.stalledDays;
     // Rows can be removed once they've been in the tracker for two weeks.
-    const removable = now.getTime() - new Date(o.createdAt).getTime() >= 14 * DAY;
+    // Delivered rows can be cleared any time; others can be removed once they've been
+    // in the tracker for two weeks.
+    const removable = o.stage === "delivered" || now.getTime() - new Date(o.createdAt).getTime() >= 14 * DAY;
     return { ...o, late, removable };
   });
 
   return {
     range,
     alerts: alerts.filter((a) => !a.dismissedAt),
-    week,
-    prevWeek,
+    metrics,
     progress: { ...progress, orders },
   };
 };
@@ -132,7 +131,7 @@ const STAGES = [
   { key: "ordered", label: "Ordered", hint: "Not shipped yet", tone: "neutral", icon: "order" },
   { key: "shipped", label: "Shipped", hint: "Label made, waiting for a carrier scan", tone: "info", icon: "package" },
   { key: "inTransit", label: "In transit", hint: "Moving with the carrier", tone: "info", icon: "delivery" },
-  { key: "delivered", label: "Delivered", hint: "With the customer", tone: "success", icon: "check-circle" },
+  { key: "delivered", label: "Delivered", hint: "Last 7 days", tone: "success", icon: "check-circle" },
 ] as const;
 
 const money = (v: number | null, currency: string | null) =>
@@ -146,8 +145,29 @@ const dayCount = (fromIso: string, toIso: string | null) => {
 const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
+const METRIC_LABELS = ["Shipped", "Delivered", "Avg. days to ship", "Avg. days in transit"];
+
+// Placeholder cards while the metrics load: same boxes and rhythm, soft pulsing bars.
+function MetricsSkeleton() {
+  return (
+    <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
+      {METRIC_LABELS.map((l) => (
+        <s-box key={l} padding="base" borderWidth="base" borderRadius="base" accessibilityLabel={`Loading ${l}`}>
+          <s-stack gap="small-300">
+            <div className="trk-skel" style={{ inlineSize: "4.5rem", blockSize: "2.25rem" }} />
+            <s-stack gap="small-200">
+              <div className="trk-skel" style={{ inlineSize: "45%", blockSize: ".875rem" }} />
+              <div className="trk-skel" style={{ inlineSize: "75%", blockSize: ".875rem" }} />
+            </s-stack>
+          </s-stack>
+        </s-box>
+      ))}
+    </s-grid>
+  );
+}
+
 export default function Tracking() {
-  const { range, alerts, week, prevWeek, progress } = useLoaderData<typeof loader>();
+  const { range, alerts, metrics, progress } = useLoaderData<typeof loader>();
   const [params, setParams] = useSearchParams();
   const pickRange = (key: RangeKey) => {
     const next = new URLSearchParams(params);
@@ -157,7 +177,7 @@ export default function Tracking() {
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   // Order picked for removal; the confirm modal reads it.
-  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState<{ id: string; name: string; clear: boolean } | null>(null);
   const dismissAlert = (a: { key: string }) => {
     fetcher.submit({ intent: "dismiss", key: a.key }, { method: "post" });
     shopify.toast.show("Alert dismissed. You can find it in Alerts.");
@@ -166,14 +186,14 @@ export default function Tracking() {
     if (!removing) return;
     const { id, name } = removing;
     fetcher.submit({ intent: "hide", orderId: id }, { method: "post" });
-    shopify.toast.show(`Removed ${name} from the tracker`, {
+    shopify.toast.show(`${removing.clear ? "Cleared" : "Removed"} ${name} from the tracker`, {
       action: "Undo",
       onAction: () => fetcher.submit({ intent: "unhide", orderId: id }, { method: "post" }),
     });
     setRemoving(null);
   };
   // The stage whose orders are listed under the stage cards.
-  const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
+  const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>("ordered");
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
   const [hover, setHover] = useState<number | null>(null);
   const [listAnim, setListAnim] = useState<"open" | "switch">("open");
@@ -223,12 +243,13 @@ export default function Tracking() {
               .trk-metric-row { display: flex; align-items: center; gap: .75rem; white-space: nowrap; }
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
-              .trk-table { overflow-x: auto; }
-              .trk-tr { display: grid; min-inline-size: 800px; align-items: center; column-gap: .75rem;
-                grid-template-columns: 5.5rem minmax(8rem, 1.3fr) 4.5rem 4.5rem 8.5rem 3.5rem minmax(9rem, 1.4fr) 6rem 2.25rem;
+              .trk-tr { display: grid; align-items: center; column-gap: .75rem;
+                grid-template-columns: 4.25rem minmax(0, 1.2fr) 3.75rem 3.75rem 8.25rem 2.75rem minmax(0, 1.5fr) 5.5rem 2rem;
                 padding: .5rem .75rem; }
               .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
               .trk-num { text-align: end; }
+              .trk-skel { border-radius: .375rem; background: rgba(0,0,0,.07); animation: trk-skel 1.2s ease-in-out infinite; }
+              @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
               .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
               .trk-carrier { display: block; flex: none; inline-size: 16px; block-size: 16px; object-fit: contain; }
               .trk-td { border-block-end: 1px solid rgba(0,0,0,.07); cursor: pointer; border-radius: .5rem;
@@ -282,12 +303,15 @@ export default function Tracking() {
             </s-button>
           ))}
         </s-menu>
+        <Suspense key={range} fallback={<MetricsSkeleton />}>
+          <Await resolve={metrics}>
+            {([cur, prev]) => (
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
           {[
-            { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped },
-            { label: "Delivered", hint: "Packages that reached customers", now: week.delivered, prev: prevWeek.delivered },
-            { label: "Avg. days to ship", hint: "From order to shipping label", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, lower: true },
-            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, lower: true },
+            { label: "Shipped", hint: "Packages handed to a carrier", now: cur.shipped, prev: prev.shipped },
+            { label: "Delivered", hint: "Packages that reached customers", now: cur.delivered, prev: prev.delivered },
+            { label: "Avg. days to ship", hint: "From order to shipping label", now: cur.avgDaysToShip, prev: prev.avgDaysToShip, lower: true },
+            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: cur.avgDaysInTransit, prev: prev.avgDaysInTransit, lower: true },
           ].map((m) => {
             const d = deltaOf(m.now, m.prev, !!m.lower);
             return (
@@ -306,6 +330,9 @@ export default function Tracking() {
             );
           })}
         </s-grid>
+            )}
+          </Await>
+        </Suspense>
       </s-section>
 
       {alerts.length > 0 && <AlertStack alerts={alerts} onDismiss={dismissAlert} />}
@@ -348,7 +375,7 @@ export default function Tracking() {
                       onClick={() => {
                         // Opening the list from closed gets the full reveal; switching stages just cross-fades.
                         setListAnim(stage === null ? "open" : "switch");
-                        setStage(on ? null : st.key);
+                        if (!on) setStage(st.key);
                       }}
                     >
                       <s-stack gap="small-200" alignItems="center">
@@ -457,11 +484,11 @@ export default function Tracking() {
                               {o.removable && (
                                 <s-button
                                   variant="tertiary"
-                                  icon="delete"
-                                  accessibilityLabel={`Remove ${o.name} from the tracker`}
+                                  icon={o.stage === "delivered" ? "x" : "delete"}
+                                  accessibilityLabel={`${o.stage === "delivered" ? "Clear" : "Remove"} ${o.name} from the tracker`}
                                   commandFor="trk-remove-modal"
                                   command="--show"
-                                  onClick={() => setRemoving({ id: o.id, name: o.name })}
+                                  onClick={() => setRemoving({ id: o.id, name: o.name, clear: o.stage === "delivered" })}
                                 />
                               )}
                             </div>
@@ -482,12 +509,14 @@ export default function Tracking() {
         )}
       </s-section>
 
-      <s-modal id="trk-remove-modal" heading="Remove from tracker?">
+      <s-modal id="trk-remove-modal" heading={removing?.clear ? "Clear from tracker?" : "Remove from tracker?"}>
         <s-paragraph>
-          {`${removing?.name ?? "This order"} and its alerts will be hidden from Store Notice. Nothing changes in Shopify.`}
+          {removing?.clear
+            ? `${removing.name} has been delivered. Clearing it hides it from the tracker. Nothing changes in Shopify.`
+            : `${removing?.name ?? "This order"} and its alerts will be hidden from Store Notice. Nothing changes in Shopify.`}
         </s-paragraph>
         <s-button slot="primary-action" variant="primary" tone="critical" commandFor="trk-remove-modal" command="--hide" onClick={removeOrder}>
-          Remove
+          {removing?.clear ? "Clear" : "Remove"}
         </s-button>
         <s-button slot="secondary-actions" commandFor="trk-remove-modal" command="--hide">
           Cancel
