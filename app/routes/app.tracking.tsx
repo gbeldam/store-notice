@@ -281,7 +281,7 @@ export default function Tracking() {
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
               .trk-tr { display: grid; align-items: center; column-gap: .75rem;
-                grid-template-columns: 4.25rem minmax(0, 1fr) 20.5rem minmax(0, 1.3fr) 3rem 5.5rem 2rem;
+                grid-template-columns: 4.25rem minmax(0, 1fr) 20.5rem minmax(0, 1.3fr) 5.5rem 2rem;
                 padding: .5rem .75rem; }
               .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
               .trk-num { text-align: end; }
@@ -472,7 +472,7 @@ export default function Tracking() {
                 {shown.length ? (
                   <div className="trk-rows">
                     {/* Custom table (by request) with one fixed column layout for every stage, so
-                        Customer, dates, Items and Total stay put when you switch. Polaris type and
+                        Customer, timeline and Total stay put when you switch. Polaris type and
                         surfaces inside; the grid itself is custom. */}
                     <div ref={tableRef} className="trk-table" role="table" aria-label={`${STAGES.find((x) => x.key === stage)!.label} orders`}>
                       <s-box background="subdued" borderRadius="base">
@@ -482,11 +482,10 @@ export default function Tracking() {
                             "Customer",
                             "",
                             stage === "ordered" ? "" : "Tracking",
-                            "Items",
                             "Total",
                             "",
                           ].map((h, c) => (
-                            <div role="columnheader" key={`${c}-${h}`} className={`trk-hcell${c === 4 || c === 5 ? " trk-num" : ""}`}>
+                            <div role="columnheader" key={`${c}-${h}`} className={`trk-hcell${c === 4 ? " trk-num" : ""}`}>
                               <s-text color="subdued" fontWeight="medium">{h}</s-text>
                             </div>
                           ))}
@@ -561,7 +560,6 @@ export default function Tracking() {
                               )}
                             </div>
                             )}
-                            <div role="cell" className="trk-num"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
                             <div role="cell" className="trk-num"><s-text>{money(o.total, o.currency)}</s-text></div>
                             <div role="cell" className="trk-num">
                               {o.removable && (
