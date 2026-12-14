@@ -1,6 +1,5 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useState } from "react";
-import type React from "react";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -116,11 +115,18 @@ export default function Tracking() {
   const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
   const [hover, setHover] = useState<number | null>(null);
-  const selIndex = stage ? STAGES.findIndex((x) => x.key === stage) : -1;
-  const hlIndex = hover ?? (selIndex >= 0 ? selIndex : null);
+  // Highlight shows only while hovering (or keyboard-focusing) a step; the selected step is marked by its badge.
+  const hlIndex = hover;
   // Last place the highlight sat, so it fades in/out where it is instead of sliding in from the left.
+  // Updated only on enter/focus, never reset, so leaving the card fades the highlight out in place.
   const [hlPos, setHlPos] = useState(0);
-  if (hlIndex !== null && hlIndex !== hlPos) setHlPos(hlIndex);
+  // Coming in from outside the card: appear under the cursor instead of sliding from the last spot.
+  const [snap, setSnap] = useState(false);
+  const enter = (i: number) => {
+    setSnap(hover === null);
+    setHover(i);
+    setHlPos(i);
+  };
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
@@ -153,9 +159,10 @@ export default function Tracking() {
               .trk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; }
               .trk > [role="listitem"] { position: relative; z-index: 1; }
               .trk-hl { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 25%;
-                pointer-events: none; opacity: 0; transform: translateX(calc(var(--i) * 100%));
+                pointer-events: none; opacity: 0;
                 transition: transform .34s cubic-bezier(.22,1,.36,1), opacity .18s ease; }
               .trk-hl.is-on { opacity: 1; }
+              .trk-hl.is-snap { transition: opacity .18s ease; }
               .trk-step { all: unset; box-sizing: border-box; display: block; inline-size: 100%;
                 padding-block: 1rem; border-radius: .75rem; cursor: pointer; }
               .trk-step:focus-visible { outline: 2px solid; outline-offset: -2px; }
@@ -176,9 +183,9 @@ export default function Tracking() {
               onMouseLeave={() => setHover(null)}
             >
               <div
-                className={`trk-hl${hlIndex !== null ? " is-on" : ""}`}
+                className={`trk-hl${hlIndex !== null ? " is-on" : ""}${snap ? " is-snap" : ""}`}
                 aria-hidden="true"
-                style={{ "--i": hlPos } as React.CSSProperties}
+                style={{ transform: `translateX(${hlPos * 100}%)` }}
               >
                 <s-box background="subdued" borderRadius="base" blockSize="100%" inlineSize="100%" />
               </div>
@@ -191,13 +198,13 @@ export default function Tracking() {
                   </div>
                 );
                 return (
-                  <div role="listitem" key={st.key} onMouseEnter={() => setHover(idx)}>
+                  <div role="listitem" key={st.key} onMouseEnter={() => enter(idx)}>
                     <button
                       type="button"
                       className="trk-step"
                       aria-pressed={on}
                       aria-label={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
-                      onFocus={() => setHover(idx)}
+                      onFocus={() => enter(idx)}
                       onBlur={() => setHover(null)}
                       onClick={() => setStage(on ? null : st.key)}
                     >
