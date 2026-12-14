@@ -212,10 +212,15 @@ export default function Tracking() {
   // Slide the active pill from the previous title to the new one (FLIP).
   const trkRef = useRef<HTMLDivElement>(null);
   const lastPill = useRef<DOMRect | null>(null);
+  // Measured at click time (not on mount), so the start point is where the pill really is now,
+  // after fonts and web components have settled.
+  const notePill = () => {
+    lastPill.current = trkRef.current?.querySelector<HTMLElement>("[data-pill]")?.getBoundingClientRect() ?? null;
+  };
   useLayoutEffect(() => {
     const el = trkRef.current?.querySelector<HTMLElement>("[data-pill]");
     const prev = lastPill.current;
-    lastPill.current = el ? el.getBoundingClientRect() : null;
+    lastPill.current = null;
     if (!el || !prev || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const now = el.getBoundingClientRect();
     const dx = prev.left + prev.width / 2 - (now.left + now.width / 2);
@@ -383,7 +388,10 @@ export default function Tracking() {
                       onClick={() => {
                         // Opening the list from closed gets the full reveal; switching stages just cross-fades.
                         setListAnim(stage === null ? "open" : "switch");
-                        if (!on) setStage(st.key);
+                        if (!on) {
+                          notePill();
+                          setStage(st.key);
+                        }
                       }}
                     >
                       <s-stack gap="small-200" alignItems="center">
