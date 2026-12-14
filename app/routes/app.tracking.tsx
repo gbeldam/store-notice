@@ -86,19 +86,18 @@ function Notice({ item }: { item: NoticeItem }) {
 // Change from the previous period, coloured by whether it's good (a drop is good for
 // "days" metrics), with a 7-day sparkline. The sparkline strokes with currentColor so it
 // takes the Polaris text tone it sits in.
-function deltaOf(now: number | null, prev: number | null, lowerIsBetter: boolean, unit: string) {
+function deltaOf(now: number | null, prev: number | null, lowerIsBetter: boolean) {
   if (now === null || prev === null) return null;
   const diff = Math.round((now - prev) * 10) / 10;
   const good = lowerIsBetter ? diff < 0 : diff > 0;
   const tone = diff === 0 ? ("neutral" as const) : good ? ("success" as const) : ("critical" as const);
-  const u = unit && Math.abs(diff) === 1 ? unit.replace(/s$/, "") : unit;
-  return { tone, label: diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}${u}` };
+  return { tone, label: diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}` };
 }
 
 function Sparkline({ values }: { values: (number | null)[] }) {
   const pts = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
   if (pts.length < 2) return null;
-  const W = 36, H = 18, P = 2;
+  const W = 28, H = 14, P = 1.5;
   const ys = pts.map((p) => p[1]);
   const min = Math.min(...ys), max = Math.max(...ys);
   const x = (i: number) => P + (i / (values.length - 1)) * (W - P * 2);
@@ -109,7 +108,7 @@ function Sparkline({ values }: { values: (number | null)[] }) {
         points={pts.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}
         fill="none"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -165,24 +164,6 @@ export default function Tracking() {
     el.style.transition = "transform .42s cubic-bezier(.22,1,.36,1)";
     el.style.transform = "";
   }, [stage]);
-  // First open of the order list: unfold it top to bottom (height + soft fade). Switching
-  // stages while it's open only replays the row stagger.
-  const listRef = useRef<HTMLDivElement>(null);
-  const wasOpen = useRef(false);
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    const opening = !!stage && !wasOpen.current;
-    wasOpen.current = !!stage;
-    if (!opening || !el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const h = el.scrollHeight;
-    el.animate(
-      [
-        { height: "0px", opacity: 0 },
-        { height: `${h}px`, opacity: 1 },
-      ],
-      { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" },
-    );
-  }, [stage]);
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
@@ -197,27 +178,20 @@ export default function Tracking() {
                 transition: transform .34s cubic-bezier(.22,1,.36,1), opacity .18s ease; }
               .trk-hl.is-on { opacity: 1; }
               .trk-pill { display: inline-flex; will-change: transform; }
-              .trk-trend { display: inline-flex; align-items: center; gap: .375rem; margin-inline-start: .75rem; }
+              .trk-metric-row { display: flex; align-items: center; gap: .75rem; white-space: nowrap; }
+              .trk-trend { display: inline-flex; align-items: center; gap: .375rem; white-space: nowrap; }
               .trk-spark { display: block; flex: none; }
-              .trk-list { overflow: hidden; }
+              /* The Polaris table renders its rows itself, so animate the whole table: a quick
+                 top-to-bottom wipe that replays whenever the stage changes. */
+              .trk-rows { animation: trk-wipe .26s cubic-bezier(.22,1,.36,1) both; }
+              @keyframes trk-wipe {
+                from { clip-path: inset(0 0 100% 0); opacity: .4; transform: translateY(-4px); }
+                to { clip-path: inset(0 0 0 0); opacity: 1; transform: none; }
+              }
               .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
               @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
-              .trk-rows s-table-row { animation: trk-row .36s cubic-bezier(.22,1,.36,1) both; }
-              .trk-rows s-table-row:nth-child(2) { animation-delay: 35ms; }
-              .trk-rows s-table-row:nth-child(3) { animation-delay: 70ms; }
-              .trk-rows s-table-row:nth-child(4) { animation-delay: 105ms; }
-              .trk-rows s-table-row:nth-child(5) { animation-delay: 140ms; }
-              .trk-rows s-table-row:nth-child(6) { animation-delay: 175ms; }
-              .trk-rows s-table-row:nth-child(7) { animation-delay: 210ms; }
-              .trk-rows s-table-row:nth-child(8) { animation-delay: 245ms; }
-              .trk-rows s-table-row:nth-child(9) { animation-delay: 280ms; }
-              .trk-rows s-table-row:nth-child(10) { animation-delay: 315ms; }
-              .trk-rows s-table-row:nth-child(11) { animation-delay: 350ms; }
-              .trk-rows s-table-row:nth-child(12) { animation-delay: 385ms; }
-              .trk-rows s-table-row:nth-child(n+13) { animation-delay: 420ms; }
-              @keyframes trk-row { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
               @media (prefers-reduced-motion: reduce) {
-                .trk-pop, .trk-rows s-table-row { animation: none; }
+                .trk-pop, .trk-rows { animation: none; }
                 .trk-hl, .trk-pill { transition: none !important; }
               }
               .trk-hl.is-snap { transition: opacity .18s ease; }
@@ -241,26 +215,26 @@ export default function Tracking() {
       <s-section heading="Shipments">
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
           {[
-            { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped, days: daily.shipped, unit: "" },
-            { label: "Delivered", hint: "Packages that reached customers", now: week.delivered, prev: prevWeek.delivered, days: daily.delivered, unit: "" },
-            { label: "Avg. days to ship", hint: "From order to shipping label", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, days: daily.avgDaysToShip, unit: " days", lower: true },
-            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, days: daily.avgDaysInTransit, unit: " days", lower: true },
+            { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped, days: daily.shipped },
+            { label: "Delivered", hint: "Packages that reached customers", now: week.delivered, prev: prevWeek.delivered, days: daily.delivered },
+            { label: "Avg. days to ship", hint: "From order to shipping label", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, days: daily.avgDaysToShip, lower: true },
+            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, days: daily.avgDaysInTransit, lower: true },
           ].map((m) => {
-            const d = deltaOf(m.now, m.prev, !!m.lower, m.unit);
+            const d = deltaOf(m.now, m.prev, !!m.lower);
             return (
               <s-box key={m.label} padding="base" borderWidth="base" borderRadius="base">
                 <s-stack gap="small-300">
-                  <s-heading fontSize="large-300">
-                    {m.now === null ? "–" : String(m.now)}
+                  <div className="trk-metric-row">
+                    <s-heading fontSize="large-300">{m.now === null ? "–" : String(m.now)}</s-heading>
                     {d && (
-                      <s-text tone={d.tone} color={d.tone === "neutral" ? "subdued" : "base"}>
+                      <s-text tone={d.tone} color={d.tone === "neutral" ? "subdued" : "base"} fontSize="large" fontWeight="medium">
                         <span className="trk-trend">
                           <Sparkline values={m.days} />
                           {d.label}
                         </span>
                       </s-text>
                     )}
-                  </s-heading>
+                  </div>
                   <s-stack gap="small-500">
                     <s-text type="strong">{m.label}</s-text>
                     <s-text color="subdued">{m.hint}</s-text>
@@ -330,7 +304,7 @@ export default function Tracking() {
                           )}
                           </span>
                         ) : (
-                          <s-text type="strong">{st.label}</s-text>
+                          <s-text type="strong" fontWeight="semibold">{st.label}</s-text>
                         )}
                         <s-text color="subdued">{st.hint}</s-text>
                       </s-stack>
@@ -340,7 +314,7 @@ export default function Tracking() {
               })}
             </div>
             {stage && (
-              <div ref={listRef} className="trk-list">
+              <div className="trk-list">
               <s-stack gap="small-200" paddingBlockStart="base">
                 <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
                   <s-heading>{`${STAGES.find((x) => x.key === stage)!.label} · ${shown.length} order${shown.length === 1 ? "" : "s"}`}</s-heading>
