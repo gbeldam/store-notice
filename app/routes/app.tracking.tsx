@@ -77,9 +77,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     else if (o.stage === "shipped" && o.shippedAt) late = businessDaysBetween(new Date(o.shippedAt), now) >= rules.noScanBusinessDays;
     else if (o.stage === "inTransit" && o.shippedAt) late = (now.getTime() - new Date(o.shippedAt).getTime()) / DAY >= rules.stalledDays;
     // Rows can be removed once they've been in the tracker for two weeks.
-    // Delivered rows can be cleared any time; others can be removed once they've been
-    // in the tracker for two weeks.
-    const removable = o.stage === "delivered" || now.getTime() - new Date(o.createdAt).getTime() >= 14 * DAY;
+    // Rows can be removed once they've been in the tracker for two weeks. Delivered rows
+    // leave on their own after 7 days, so they never need it.
+    const removable = o.stage !== "delivered" && now.getTime() - new Date(o.createdAt).getTime() >= 14 * DAY;
     return { ...o, late, removable };
   });
 
@@ -177,7 +177,7 @@ export default function Tracking() {
   const fetcher = useFetcher<typeof action>();
   const shopify = useAppBridge();
   // Order picked for removal; the confirm modal reads it.
-  const [removing, setRemoving] = useState<{ id: string; name: string; clear: boolean } | null>(null);
+  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
   const dismissAlert = (a: { key: string }) => {
     fetcher.submit({ intent: "dismiss", key: a.key }, { method: "post" });
     shopify.toast.show("Alert dismissed. You can find it in Alerts.");
@@ -186,7 +186,7 @@ export default function Tracking() {
     if (!removing) return;
     const { id, name } = removing;
     fetcher.submit({ intent: "hide", orderId: id }, { method: "post" });
-    shopify.toast.show(`${removing.clear ? "Cleared" : "Removed"} ${name} from the tracker`, {
+    shopify.toast.show(`Removed ${name} from the tracker`, {
       action: "Undo",
       onAction: () => fetcher.submit({ intent: "unhide", orderId: id }, { method: "post" }),
     });
@@ -244,7 +244,7 @@ export default function Tracking() {
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
               .trk-tr { display: grid; align-items: center; column-gap: .75rem;
-                grid-template-columns: 4.25rem minmax(0, 1.2fr) 3.75rem 3.75rem 8.25rem 3rem minmax(0, 1.6fr) 5.5rem 2rem;
+                grid-template-columns: 4.25rem minmax(0, 1.2fr) 3.75rem 3.75rem 8.25rem minmax(0, 1.6fr) 3rem 5.5rem 2rem;
                 padding: .5rem .75rem; }
               .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
               .trk-num { text-align: end; }
@@ -421,12 +421,12 @@ export default function Tracking() {
                             "Ordered",
                             stage === "ordered" ? "" : "Shipped",
                             stage === "ordered" ? "Days since ordered" : stage === "delivered" ? "Days to delivery" : "Days since shipped",
-                            "Items",
                             stage === "ordered" ? "" : "Tracking",
+                            "Items",
                             "Total",
                             "",
                           ].map((h, c) => (
-                            <div role="columnheader" key={c} className={c === 7 ? "trk-num" : undefined}>
+                            <div role="columnheader" key={c} className={c === 6 || c === 7 ? "trk-num" : undefined}>
                               <s-text color="subdued" fontWeight="medium">{h}</s-text>
                             </div>
                           ))}
@@ -464,7 +464,6 @@ export default function Tracking() {
                             <div role="cell"><s-text>{shortDate(o.createdAt)}</s-text></div>
                             <div role="cell"><s-text>{stage !== "ordered" && o.shippedAt ? shortDate(o.shippedAt) : ""}</s-text></div>
                             <div role="cell">{pill}</div>
-                            <div role="cell"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
                             <div role="cell">
                               {stage === "ordered" ? null : (
                                 <span className="trk-track">
@@ -479,16 +478,17 @@ export default function Tracking() {
                                 </span>
                               )}
                             </div>
+                            <div role="cell" className="trk-num"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
                             <div role="cell" className="trk-num"><s-text>{money(o.total, o.currency)}</s-text></div>
                             <div role="cell" className="trk-num">
                               {o.removable && (
                                 <s-button
                                   variant="tertiary"
-                                  icon={o.stage === "delivered" ? "x" : "delete"}
-                                  accessibilityLabel={`${o.stage === "delivered" ? "Clear" : "Remove"} ${o.name} from the tracker`}
+                                  icon="delete"
+                                  accessibilityLabel={`Remove ${o.name} from the tracker`}
                                   commandFor="trk-remove-modal"
                                   command="--show"
-                                  onClick={() => setRemoving({ id: o.id, name: o.name, clear: o.stage === "delivered" })}
+                                  onClick={() => setRemoving({ id: o.id, name: o.name })}
                                 />
                               )}
                             </div>
@@ -509,14 +509,12 @@ export default function Tracking() {
         )}
       </s-section>
 
-      <s-modal id="trk-remove-modal" heading={removing?.clear ? "Clear from tracker?" : "Remove from tracker?"}>
+      <s-modal id="trk-remove-modal" heading="Remove from tracker?">
         <s-paragraph>
-          {removing?.clear
-            ? `${removing.name} has been delivered. Clearing it hides it from the tracker. Nothing changes in Shopify.`
-            : `${removing?.name ?? "This order"} and its alerts will be hidden from Store Notice. Nothing changes in Shopify.`}
+          {`${removing?.name ?? "This order"} and its alerts will be hidden from Store Notice. Nothing changes in Shopify.`}
         </s-paragraph>
         <s-button slot="primary-action" variant="primary" tone="critical" commandFor="trk-remove-modal" command="--hide" onClick={removeOrder}>
-          {removing?.clear ? "Clear" : "Remove"}
+          Remove
         </s-button>
         <s-button slot="secondary-actions" commandFor="trk-remove-modal" command="--hide">
           Cancel

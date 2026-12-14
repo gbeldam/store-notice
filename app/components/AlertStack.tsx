@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Severity } from "../lib/notices";
 
 export type TrackerAlert = {
@@ -42,6 +42,22 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
     return () => ro.disconnect();
   }, [topKey]);
 
+  // FLIP the pill: remember where it was, then glide it from there to its new spot.
+  const pillRef = useRef<HTMLDivElement>(null);
+  const pillFrom = useRef<number | null>(null);
+  const toggle = (next: boolean) => {
+    pillFrom.current = pillRef.current?.getBoundingClientRect().top ?? null;
+    setOpen(next);
+  };
+  useLayoutEffect(() => {
+    const el = pillRef.current;
+    const from = pillFrom.current;
+    pillFrom.current = null;
+    if (!el || from === null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dy = from - el.getBoundingClientRect().top;
+    if (dy) el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.22,1,.36,1)" });
+  }, [open]);
+
   if (!list.length) return null;
 
   const unfold = (e: React.MouseEvent) => {
@@ -49,11 +65,11 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
     const hitControl = e.nativeEvent
       .composedPath()
       .some((n) => n instanceof HTMLElement && /^(BUTTON|A|S-BUTTON|S-LINK)$/.test(n.tagName));
-    if (!hitControl) setOpen(true);
+    if (!hitControl) toggle(true);
   };
 
   return (
-    <div className="als">
+    <div className={`als${open && list.length > 1 ? " is-open" : ""}`}>
       <style>{`
         .als-deck { display: grid; position: relative; }
         .als-card { grid-area: 1 / 1; transform-origin: 50% 0;
@@ -71,14 +87,22 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
           animation-delay: calc(min(var(--k), 6) * 45ms); }
         @keyframes als-in { from { opacity: 0; transform: translateY(-12px) scale(.98); } to { opacity: 1; transform: none; } }
         .als { position: relative; }
-        /* Hover hint under the stack, centred; "Show less" sits in the same spot when open. */
-        .als-tip { position: absolute; inset-block-start: calc(100% + 6px); inset-inline-start: 50%; z-index: 5;
-          transform: translate(-50%, -4px); opacity: 0; pointer-events: none; white-space: nowrap;
-          padding: .25rem .5rem; border-radius: .5rem; background: #303030; color: #fff;
+        /* One pill under the stack, centred. Stacked: a hover hint ("Show all N alerts").
+           Open: the "Show less" control. It glides down with the stack as it unfolds. */
+        .als.is-open { padding-block-end: 2.25rem; }
+        .als-pillrow { position: absolute; inset-inline: 0; inset-block-start: calc(100% + 6px);
+          display: flex; justify-content: center; z-index: 5; pointer-events: none; }
+        .als.is-open .als-pillrow { inset-block-start: auto; inset-block-end: 0; }
+        .als-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: .25rem;
+          white-space: nowrap; padding: .25rem .5rem; border-radius: .5rem; background: #303030; color: #fff;
           font-size: .75rem; line-height: 1rem; font-weight: 550; box-shadow: 0 4px 12px rgba(26,26,26,.18);
-          transition: opacity .16s ease, transform .2s cubic-bezier(.22,1,.36,1); transition-delay: 0s; }
-        .als-deck.is-stacked:hover + .als-tip { opacity: 1; transform: translate(-50%, 0); transition-delay: .35s; }
-        .als-foot { display: flex; justify-content: center; padding-block-start: .25rem; }
+          opacity: 0; transform: translateY(-4px);
+          transition: opacity .16s ease, transform .2s cubic-bezier(.22,1,.36,1), background-color .15s ease; }
+        .als-deck.is-stacked:hover + .als-pillrow .als-pill { opacity: 1; transform: none; transition-delay: .35s; }
+        .als.is-open .als-pill { opacity: 1; transform: none; pointer-events: auto; cursor: pointer; }
+        .als.is-open .als-pill:hover { background: #1a1a1a; }
+        .als-pill:focus-visible { outline: 2px solid #303030; outline-offset: 2px; }
+        .als-pill s-icon { display: block; }
         @media (prefers-reduced-motion: reduce) { .als-card { transition: none; animation: none !important; } }
       `}</style>
       <div
@@ -91,7 +115,7 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
         onKeyDown={(e) => {
           if (stacked && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
             e.preventDefault();
-            setOpen(true);
+            toggle(true);
           }
         }}
       >
@@ -124,16 +148,16 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
           </div>
         ))}
       </div>
-      {stacked && (
-        <div className="als-tip" role="tooltip">
-          {`Show all ${list.length} alerts`}
-        </div>
-      )}
-      {open && list.length > 1 && (
-        <div className="als-foot">
-          <s-button variant="tertiary" icon="chevron-up" onClick={() => setOpen(false)}>
-            Show less
-          </s-button>
+      {list.length > 1 && (
+        <div className="als-pillrow" ref={pillRef}>
+          {open ? (
+            <button type="button" className="als-pill" onClick={() => toggle(false)}>
+              <s-icon type="arrow-up" size="small" />
+              Show less
+            </button>
+          ) : (
+            <span className="als-pill" role="tooltip">{`Show all ${list.length} alerts`}</span>
+          )}
         </div>
       )}
     </div>
