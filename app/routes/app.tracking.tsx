@@ -244,7 +244,7 @@ export default function Tracking() {
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
               .trk-tr { display: grid; align-items: center; column-gap: .75rem;
-                grid-template-columns: 4.25rem minmax(0, 1.2fr) 3.75rem 3.75rem 8.25rem 2.75rem minmax(0, 1.5fr) 5.5rem 2rem;
+                grid-template-columns: 4.25rem minmax(0, 1.2fr) 3.75rem 3.75rem 8.25rem 3rem minmax(0, 1.6fr) 5.5rem 2rem;
                 padding: .5rem .75rem; }
               .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
               .trk-num { text-align: end; }
@@ -426,7 +426,7 @@ export default function Tracking() {
                             "Total",
                             "",
                           ].map((h, c) => (
-                            <div role="columnheader" key={c} className={c === 5 || c === 7 ? "trk-num" : undefined}>
+                            <div role="columnheader" key={c} className={c === 7 ? "trk-num" : undefined}>
                               <s-text color="subdued" fontWeight="medium">{h}</s-text>
                             </div>
                           ))}
@@ -464,7 +464,7 @@ export default function Tracking() {
                             <div role="cell"><s-text>{shortDate(o.createdAt)}</s-text></div>
                             <div role="cell"><s-text>{stage !== "ordered" && o.shippedAt ? shortDate(o.shippedAt) : ""}</s-text></div>
                             <div role="cell">{pill}</div>
-                            <div role="cell" className="trk-num"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
+                            <div role="cell"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
                             <div role="cell">
                               {stage === "ordered" ? null : (
                                 <span className="trk-track">
