@@ -484,7 +484,7 @@ export default function Tracking() {
                               {o.removable && (
                                 <s-button
                                   variant="tertiary"
-                                  icon="delete"
+                                  icon="x"
                                   accessibilityLabel={`Remove ${o.name} from the tracker`}
                                   commandFor="trk-remove-modal"
                                   command="--show"
