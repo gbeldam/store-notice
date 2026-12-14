@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -94,24 +94,43 @@ function deltaOf(now: number | null, prev: number | null, lowerIsBetter: boolean
   return { tone, label: diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}` };
 }
 
-function Sparkline({ values }: { values: (number | null)[] }) {
+// Custom sparkline (by request): smooth curve, rounded ends, and a left-to-right fade from a
+// light tint to the full colour, like the Shopify analytics trend glyph.
+const SPARK = {
+  success: ["#a6e3a1", "#36a852"],
+  critical: ["#f5b1a6", "#d4442f"],
+  neutral: ["#c9ccd1", "#8a8f98"],
+} as const;
+
+function Sparkline({ values, tone }: { values: (number | null)[]; tone: keyof typeof SPARK }) {
   const pts = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
+  const gid = `spark${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   if (pts.length < 2) return null;
-  const W = 28, H = 14, P = 1.5;
+  const W = 30, H = 18, P = 2;
   const ys = pts.map((p) => p[1]);
   const min = Math.min(...ys), max = Math.max(...ys);
-  const x = (i: number) => P + (i / (values.length - 1)) * (W - P * 2);
-  const y = (v: number) => (max === min ? H / 2 : P + (1 - (v - min) / (max - min)) * (H - P * 2));
+  const xy = pts.map(([i, v]) => [
+    P + (i / (values.length - 1)) * (W - P * 2),
+    max === min ? H / 2 : P + (1 - (v - min) / (max - min)) * (H - P * 2),
+  ]);
+  // Catmull-Rom through the points, as cubic Béziers, for a soft line.
+  let d = `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`;
+  for (let k = 0; k < xy.length - 1; k++) {
+    const p0 = xy[k - 1] ?? xy[k], p1 = xy[k], p2 = xy[k + 1], p3 = xy[k + 2] ?? p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6];
+    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  const [from, to] = SPARK[tone];
   return (
     <svg className="trk-spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
-      <polyline
-        points={pts.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor={from} />
+          <stop offset="1" stopColor={to} />
+        </linearGradient>
+      </defs>
+      <path d={d} fill="none" stroke={`url(#${gid})`} strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -134,6 +153,7 @@ export default function Tracking() {
   const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
   const [hover, setHover] = useState<number | null>(null);
+  const [listAnim, setListAnim] = useState<"open" | "switch">("open");
   // Highlight shows only while hovering (or keyboard-focusing) a step; the selected step is marked by its badge.
   const hlIndex = hover;
   // Last place the highlight sat, so it fades in/out where it is instead of sliding in from the left.
@@ -183,11 +203,14 @@ export default function Tracking() {
               .trk-spark { display: block; flex: none; }
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
-              .trk-rows { animation: trk-wipe .26s cubic-bezier(.22,1,.36,1) both; }
+              .trk-rows.is-open { animation: trk-wipe .5s cubic-bezier(.16,1,.3,1) both; }
+              .trk-rows.is-switch { animation: trk-fade .22s ease both; }
               @keyframes trk-wipe {
-                from { clip-path: inset(0 0 100% 0); opacity: .4; transform: translateY(-4px); }
+                from { clip-path: inset(0 0 100% 0); opacity: 0; transform: translateY(-10px); }
+                60% { opacity: 1; }
                 to { clip-path: inset(0 0 0 0); opacity: 1; transform: none; }
               }
+              @keyframes trk-fade { from { opacity: .35; } to { opacity: 1; } }
               .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
               @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
               @media (prefers-reduced-motion: reduce) {
@@ -200,7 +223,7 @@ export default function Tracking() {
               .trk-step:focus-visible { outline: 2px solid; outline-offset: -2px; }
               .trk-pill-black { display: inline-flex; align-items: center; padding: 2px 8px;
                 border-radius: 8px; background: #1a1a1a; color: #fff; font-size: 12px;
-                font-weight: 550; line-height: 16px; }
+                font-weight: 600; line-height: 16px; }
               .trk-hl > s-box { display: block; block-size: 100%; inline-size: 100%; }
               .trk-rail { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; inline-size: 100%; }
               .trk-rail > .trk-gap { visibility: hidden; }
@@ -229,7 +252,7 @@ export default function Tracking() {
                     {d && (
                       <s-text tone={d.tone} color={d.tone === "neutral" ? "subdued" : "base"} fontSize="large" fontWeight="medium">
                         <span className="trk-trend">
-                          <Sparkline values={m.days} />
+                          <Sparkline values={m.days} tone={d.tone} />
                           {d.label}
                         </span>
                       </s-text>
@@ -281,7 +304,11 @@ export default function Tracking() {
                       aria-label={`${on ? "Hide" : "Show"} ${n} ${st.label.toLowerCase()} orders`}
                       onFocus={() => enter(idx)}
                       onBlur={() => setHover(null)}
-                      onClick={() => setStage(on ? null : st.key)}
+                      onClick={() => {
+                        // Opening the list from closed gets the full reveal; switching stages just cross-fades.
+                        setListAnim(stage === null ? "open" : "switch");
+                        setStage(on ? null : st.key);
+                      }}
                     >
                       <s-stack gap="small-200" alignItems="center">
                         <s-heading fontSize="large-300">{String(n)}</s-heading>
@@ -300,7 +327,9 @@ export default function Tracking() {
                             // Polaris badges have no black tone; this one pill is custom by request.
                             <span className="trk-pill-black">{st.label}</span>
                           ) : (
-                            <s-badge tone={st.tone} color="strong">{st.label}</s-badge>
+                            <s-badge tone={st.tone} color="strong">
+                              <s-text fontWeight="semibold">{st.label}</s-text>
+                            </s-badge>
                           )}
                           </span>
                         ) : (
@@ -321,7 +350,7 @@ export default function Tracking() {
                   <s-button variant="tertiary" icon="x" accessibilityLabel="Close order list" onClick={() => setStage(null)} />
                 </s-stack>
                 {shown.length ? (
-                  <div key={stage} className="trk-rows">
+                  <div key={stage} className={`trk-rows is-${listAnim}`}>
                   <s-table>
                     <s-table-header-row>
                       <s-table-header listSlot="primary">Order</s-table-header>
