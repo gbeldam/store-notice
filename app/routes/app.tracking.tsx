@@ -288,6 +288,9 @@ export default function Tracking() {
                  exactly where the hover highlight starts and ends. The rounded bar end is pushed
                  past the clip on the outer side and kept on the icon side. */
               .trk-seg { overflow: hidden; }
+              /* Shipped = label made, not yet scanned: dashed line, cut from the Polaris bar with a mask. */
+              .trk-seg-dash { -webkit-mask-image: repeating-linear-gradient(115deg, #000 0 6px, transparent 6px 10px);
+                mask-image: repeating-linear-gradient(115deg, #000 0 6px, transparent 6px 10px); }
               .trk-seg-start > s-progress { display: block; margin-inline-start: -16px; }
               .trk-seg-end > s-progress { display: block; margin-inline-end: -16px; }
             `}</style>
@@ -359,7 +362,7 @@ export default function Tracking() {
                 const n = progress.counts[st.key];
                 const on = stage === st.key;
                 const line = (show: boolean, side: "start" | "end") => (
-                  <div className={`trk-seg trk-seg-${side}${show ? "" : " trk-gap"}`}>
+                  <div className={`trk-seg trk-seg-${side}${st.key === "shipped" ? " trk-seg-dash" : ""}${show ? "" : " trk-gap"}`}>
                     <s-progress value={1} max={1} tone={st.tone} accessibilityLabel="" />
                   </div>
                 );

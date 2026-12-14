@@ -45,8 +45,16 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
   // FLIP the pill: remember where it was, then glide it from there to its new spot.
   const pillRef = useRef<HTMLDivElement>(null);
   const pillFrom = useRef<number | null>(null);
+  const deckRef = useRef<HTMLDivElement>(null);
+  const cardsFrom = useRef<Map<string, number> | null>(null);
   const toggle = (next: boolean) => {
     pillFrom.current = pillRef.current?.getBoundingClientRect().top ?? null;
+    // Closing: remember where each card sits in the open list, so it can slide back into the deck.
+    if (!next && deckRef.current) {
+      cardsFrom.current = new Map(
+        [...deckRef.current.querySelectorAll<HTMLElement>("[data-key]")].map((el) => [el.dataset.key!, el.getBoundingClientRect().top]),
+      );
+    }
     setOpen(next);
   };
   useLayoutEffect(() => {
@@ -56,6 +64,29 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
     if (!el || from === null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const dy = from - el.getBoundingClientRect().top;
     if (dy) el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.22,1,.36,1)" });
+  }, [open]);
+
+  // Mirror of the open animation: each card glides up from its row in the list to its place
+  // in the deck, the lowest ones a beat later.
+  useLayoutEffect(() => {
+    const from = cardsFrom.current;
+    cardsFrom.current = null;
+    if (open || !from || !deckRef.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    deckRef.current.querySelectorAll<HTMLElement>("[data-key]").forEach((el, k) => {
+      const top = from.get(el.dataset.key!);
+      if (top === undefined) return;
+      const dy = top - el.getBoundingClientRect().top;
+      if (!dy) return;
+      const end = getComputedStyle(el).transform;
+      const base = end === "none" ? "" : end;
+      el.animate(
+        [
+          { transform: `translateY(${dy}px) ${base}` },
+          { transform: base || "none" },
+        ],
+        { duration: 420, delay: Math.min(k, 6) * 25, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" },
+      );
+    });
   }, [open]);
 
   if (!list.length) return null;
@@ -112,6 +143,7 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
       {/* Clicking the deck is a mouse shortcut; keyboard users get the pill button below. */}
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
+        ref={deckRef}
         className={`als-deck ${stacked ? "is-stacked" : "is-open"}`}
         style={{ "--n": list.length - 1, "--h": topH ? `${topH}px` : "auto" } as React.CSSProperties}
         onClick={unfold}
@@ -120,6 +152,7 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
           <div
             key={a.key}
             ref={k === 0 ? topRef : undefined}
+            data-key={a.key}
             className="als-card"
             style={{ "--k": k, zIndex: list.length - k } as React.CSSProperties}
             aria-hidden={stacked && k > 0 ? true : undefined}
