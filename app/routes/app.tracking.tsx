@@ -4,7 +4,7 @@ import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { orderProgress, rulesFor, shippingStats, trackingNotices } from "../lib/tracking-rules.server";
+import { orderProgress, rulesFor, shippingDaily, shippingStats, trackingNotices } from "../lib/tracking-rules.server";
 import { buildDigest, sendDigest, type DigestKind } from "../lib/digest.server";
 import { SECTION_LABELS, type NoticeItem, type Severity } from "../lib/notices";
 import { syncAll } from "../lib/sync.server";
@@ -18,11 +18,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shopRow = await db.shop.findUnique({ where: { domain: shop } });
 
   const weekAgo = new Date(now.getTime() - 7 * DAY);
-  const [notices, week, prevWeek, progress] = await Promise.all([
+  const [notices, week, prevWeek, progress, daily] = await Promise.all([
     trackingNotices(shop, { now, since: new Date(now.getTime() - DAY), rules: rulesFor(shopRow?.rules) }),
     shippingStats(shop, weekAgo, now),
     shippingStats(shop, new Date(now.getTime() - 14 * DAY), weekAgo),
     orderProgress(shop, weekAgo, now),
+    shippingDaily(shop, weekAgo, 7),
   ]);
 
   return {
@@ -30,6 +31,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     week,
     prevWeek,
     progress,
+    daily,
     digestEmail: shopRow?.digestEmail ?? null,
   };
 };
@@ -81,20 +83,38 @@ function Notice({ item }: { item: NoticeItem }) {
   );
 }
 
-// Change from the previous period. For "days" metrics a drop is the good
-// direction, so it shows green.
-function Delta({ now, prev, lowerIsBetter = false, unit = "" }: {
-  now: number | null;
-  prev: number | null;
-  lowerIsBetter?: boolean;
-  unit?: string;
-}) {
+// Change from the previous period, coloured by whether it's good (a drop is good for
+// "days" metrics), with a 7-day sparkline. The sparkline strokes with currentColor so it
+// takes the Polaris text tone it sits in.
+function deltaOf(now: number | null, prev: number | null, lowerIsBetter: boolean, unit: string) {
   if (now === null || prev === null) return null;
   const diff = Math.round((now - prev) * 10) / 10;
   const good = lowerIsBetter ? diff < 0 : diff > 0;
-  const tone = diff === 0 ? "neutral" : good ? "success" : "critical";
+  const tone = diff === 0 ? ("neutral" as const) : good ? ("success" as const) : ("critical" as const);
   const u = unit && Math.abs(diff) === 1 ? unit.replace(/s$/, "") : unit;
-  return <s-badge tone={tone}>{diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}${u}`}</s-badge>;
+  return { tone, label: diff === 0 ? "–" : `${diff > 0 ? "+" : ""}${diff}${u}` };
+}
+
+function Sparkline({ values }: { values: (number | null)[] }) {
+  const pts = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
+  if (pts.length < 2) return null;
+  const W = 36, H = 18, P = 2;
+  const ys = pts.map((p) => p[1]);
+  const min = Math.min(...ys), max = Math.max(...ys);
+  const x = (i: number) => P + (i / (values.length - 1)) * (W - P * 2);
+  const y = (v: number) => (max === min ? H / 2 : P + (1 - (v - min) / (max - min)) * (H - P * 2));
+  return (
+    <svg className="trk-spark" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
+      <polyline
+        points={pts.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
 const STAGES = [
@@ -110,7 +130,7 @@ const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export default function Tracking() {
-  const { notices, week, prevWeek, progress } = useLoaderData<typeof loader>();
+  const { notices, week, prevWeek, progress, daily } = useLoaderData<typeof loader>();
   // The stage whose orders are listed under the stage cards.
   const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
@@ -145,34 +165,30 @@ export default function Tracking() {
     el.style.transition = "transform .42s cubic-bezier(.22,1,.36,1)";
     el.style.transform = "";
   }, [stage]);
+  // First open of the order list: unfold it top to bottom (height + soft fade). Switching
+  // stages while it's open only replays the row stagger.
+  const listRef = useRef<HTMLDivElement>(null);
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    const opening = !!stage && !wasOpen.current;
+    wasOpen.current = !!stage;
+    if (!opening || !el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const h = el.scrollHeight;
+    el.animate(
+      [
+        { height: "0px", opacity: 0 },
+        { height: `${h}px`, opacity: 1 },
+      ],
+      { duration: 320, easing: "cubic-bezier(.22,1,.36,1)" },
+    );
+  }, [stage]);
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
   return (
     <s-page heading="Order tracking">
-      <s-section heading="Shipments">
-        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(170px, 1fr))" gap="base">
-          {[
-            { label: "Shipped", now: week.shipped, prev: prevWeek.shipped, unit: "" },
-            { label: "Delivered", now: week.delivered, prev: prevWeek.delivered, unit: "" },
-            { label: "Avg. days to ship", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, unit: " days", lower: true },
-            { label: "Avg. days in transit", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, unit: " days", lower: true },
-          ].map((m) => (
-            <s-box key={m.label} padding="base" borderWidth="base" borderRadius="base">
-              <s-stack gap="small-200">
-                <s-heading fontSize="large-300">{m.now === null ? "–" : String(m.now)}</s-heading>
-                <s-text color="subdued">{m.label}</s-text>
-                <Delta now={m.now} prev={m.prev} unit={m.unit} lowerIsBetter={m.lower} />
-              </s-stack>
-            </s-box>
-          ))}
-        </s-grid>
-      </s-section>
-
-      <s-section heading="Orders in process">
-        {progress.total ? (
-          <>
-            {/* Layout-only CSS for the tracker rail; colour, type and states stay Polaris. */}
+            {/* Layout and motion CSS only; colour and type stay Polaris. */}
             <style>{`
               .trk { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: relative; }
               .trk > [role="listitem"] { position: relative; z-index: 1; }
@@ -181,6 +197,9 @@ export default function Tracking() {
                 transition: transform .34s cubic-bezier(.22,1,.36,1), opacity .18s ease; }
               .trk-hl.is-on { opacity: 1; }
               .trk-pill { display: inline-flex; will-change: transform; }
+              .trk-trend { display: inline-flex; align-items: center; gap: .375rem; margin-inline-start: .75rem; }
+              .trk-spark { display: block; flex: none; }
+              .trk-list { overflow: hidden; }
               .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
               @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
               .trk-rows s-table-row { animation: trk-row .36s cubic-bezier(.22,1,.36,1) both; }
@@ -218,6 +237,45 @@ export default function Tracking() {
               .trk-seg-start > s-progress { display: block; margin-inline-start: -16px; }
               .trk-seg-end > s-progress { display: block; margin-inline-end: -16px; }
             `}</style>
+
+      <s-section heading="Shipments">
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
+          {[
+            { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped, days: daily.shipped, unit: "" },
+            { label: "Delivered", hint: "Packages that reached customers", now: week.delivered, prev: prevWeek.delivered, days: daily.delivered, unit: "" },
+            { label: "Avg. days to ship", hint: "From order to shipping label", now: week.avgDaysToShip, prev: prevWeek.avgDaysToShip, days: daily.avgDaysToShip, unit: " days", lower: true },
+            { label: "Avg. days in transit", hint: "From shipping label to delivery", now: week.avgDaysInTransit, prev: prevWeek.avgDaysInTransit, days: daily.avgDaysInTransit, unit: " days", lower: true },
+          ].map((m) => {
+            const d = deltaOf(m.now, m.prev, !!m.lower, m.unit);
+            return (
+              <s-box key={m.label} padding="base" borderWidth="base" borderRadius="base">
+                <s-stack gap="small-300">
+                  <s-heading fontSize="large-300">
+                    {m.now === null ? "–" : String(m.now)}
+                    {d && (
+                      <s-text tone={d.tone} color={d.tone === "neutral" ? "subdued" : "base"}>
+                        <span className="trk-trend">
+                          <Sparkline values={m.days} />
+                          {d.label}
+                        </span>
+                      </s-text>
+                    )}
+                  </s-heading>
+                  <s-stack gap="small-500">
+                    <s-text type="strong">{m.label}</s-text>
+                    <s-text color="subdued">{m.hint}</s-text>
+                  </s-stack>
+                </s-stack>
+              </s-box>
+            );
+          })}
+        </s-grid>
+      </s-section>
+
+      <s-section heading="Orders in process">
+        <s-badge slot="accessory" tone="neutral">{String(progress.total)}</s-badge>
+        {progress.total ? (
+          <>
             <div
               ref={trkRef}
               className="trk"
@@ -282,6 +340,7 @@ export default function Tracking() {
               })}
             </div>
             {stage && (
+              <div ref={listRef} className="trk-list">
               <s-stack gap="small-200" paddingBlockStart="base">
                 <s-stack direction="inline" gap="small-200" alignItems="center" justifyContent="space-between">
                   <s-heading>{`${STAGES.find((x) => x.key === stage)!.label} · ${shown.length} order${shown.length === 1 ? "" : "s"}`}</s-heading>
@@ -318,6 +377,7 @@ export default function Tracking() {
                   <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
                 )}
               </s-stack>
+              </div>
             )}
           </>
         ) : (

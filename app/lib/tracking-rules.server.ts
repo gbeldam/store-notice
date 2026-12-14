@@ -378,3 +378,55 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
   });
   return { total: orders.length, counts, orders: list };
 }
+
+/**
+ * Daily values for the metric sparklines: one bucket per day from `since`
+ * for `days` days. Same definitions as shippingStats, bucketed by the day the
+ * shipment was created (shipped / days to ship) or delivered (delivered /
+ * days in transit). Days with no data are null for the averages.
+ */
+export async function shippingDaily(shop: string, since: Date, days: number) {
+  const until = new Date(since.getTime() + days * DAY);
+  const [shipped, delivered] = await Promise.all([
+    db.fulfillment.findMany({
+      where: { shop, createdAt: { gte: since, lt: until }, NOT: { status: { in: ["cancelled", "error", "failure"] } } },
+      select: { orderId: true, createdAt: true },
+    }),
+    db.fulfillment.findMany({
+      where: { shop, deliveredAt: { gte: since, lt: until } },
+      select: { createdAt: true, deliveredAt: true },
+    }),
+  ]);
+  const orders = await db.order.findMany({
+    where: { shop, id: { in: shipped.map((s) => s.orderId) } },
+    select: { id: true, createdAt: true },
+  });
+  const created = new Map(orders.map((o) => [o.id, o.createdAt]));
+  const bucket = (d: Date) => Math.min(days - 1, Math.max(0, Math.floor((d.getTime() - since.getTime()) / DAY)));
+  const shippedN = Array<number>(days).fill(0);
+  const deliveredN = Array<number>(days).fill(0);
+  const ship: number[][] = Array.from({ length: days }, () => []);
+  const transit: number[][] = Array.from({ length: days }, () => []);
+  for (const s of shipped) {
+    const b = bucket(s.createdAt);
+    shippedN[b] += 1;
+    const c = created.get(s.orderId);
+    if (c) {
+      const v = (s.createdAt.getTime() - c.getTime()) / DAY;
+      if (v >= 0) ship[b].push(v);
+    }
+  }
+  for (const d of delivered) {
+    const b = bucket(d.deliveredAt!);
+    deliveredN[b] += 1;
+    const v = (d.deliveredAt!.getTime() - d.createdAt.getTime()) / DAY;
+    if (v >= 0) transit[b].push(v);
+  }
+  const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  return {
+    shipped: shippedN,
+    delivered: deliveredN,
+    avgDaysToShip: ship.map(avg),
+    avgDaysInTransit: transit.map(avg),
+  };
+}
