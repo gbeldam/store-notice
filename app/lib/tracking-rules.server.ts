@@ -33,7 +33,7 @@ export const DEFAULT_RULES: TrackingRules = {
   lateDays: 1,
   pickupUrgentDays: 5,
   staleDays: 21,
-  lookbackDays: 60,
+  lookbackDays: 90,
 };
 
 export function rulesFor(shopRules: unknown): TrackingRules {
@@ -329,12 +329,23 @@ export type OrderStage = "ordered" | "shipped" | "inTransit" | "delivered";
 // Where each order placed in the window is now: not shipped yet, shipped
 // (label made, no carrier scan), in transit, or delivered. An order with
 // several shipments counts at its least advanced one.
-export async function orderProgress(shop: string, since: Date, until: Date) {
-  const orders = await db.order.findMany({
+/**
+ * Orders for the tracker. Orders placed since `since`, minus orders the merchant hid, minus
+ * shipped orders with no tracking number (those surface as a no_tracking notice instead).
+ * Delivered orders only count if they were delivered on or after `deliveredSince`.
+ */
+export async function orderProgress(
+  shop: string,
+  since: Date,
+  until: Date,
+  { deliveredSince, hidden = new Set<string>() }: { deliveredSince?: Date; hidden?: Set<string> } = {},
+) {
+  const all = await db.order.findMany({
     where: { shop, createdAt: { gte: since, lt: until }, cancelledAt: null },
     select: { id: true, name: true, createdAt: true, customerName: true, totalPrice: true, currency: true, itemCount: true },
     orderBy: { createdAt: "desc" },
   });
+  const orders = all.filter((o) => !hidden.has(o.id));
   const fulfillments = await db.fulfillment.findMany({
     where: {
       shop,
@@ -351,17 +362,23 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
         ? "inTransit"
         : "shipped";
   const byOrder = new Map<string, { stage: OrderStage; f: (typeof fulfillments)[number] }>();
+  const tracked = new Set(fulfillments.filter((f) => f.trackingNumber).map((f) => f.orderId));
   for (const f of fulfillments) {
+    if (!f.trackingNumber) continue;
     const s = stageOf(f);
     const cur = byOrder.get(f.orderId);
     if (!cur || rank[s] < rank[cur.stage]) byOrder.set(f.orderId, { stage: s, f });
   }
   const counts: Record<OrderStage, number> = { ordered: 0, shipped: 0, inTransit: 0, delivered: 0 };
-  const list = orders.map((o) => {
+  const shippedIds = new Set(fulfillments.map((f) => f.orderId));
+  const list = orders.flatMap((o) => {
+    // Shipped without any tracking number: left out of the tracker.
+    if (shippedIds.has(o.id) && !tracked.has(o.id)) return [];
     const hit = byOrder.get(o.id);
     const stage = hit?.stage ?? "ordered";
+    if (stage === "delivered" && deliveredSince && (!hit?.f.deliveredAt || hit.f.deliveredAt < deliveredSince)) return [];
     counts[stage] += 1;
-    return {
+    return [{
       id: o.id,
       name: o.name,
       stage,
@@ -376,9 +393,9 @@ export async function orderProgress(shop: string, since: Date, until: Date) {
       shippedAt: hit?.f.createdAt.toISOString() ?? null,
       deliveredAt: hit?.f.deliveredAt?.toISOString() ?? null,
       adminUrl: adminOrderUrl(shop, o.id),
-    };
+    }];
   });
-  return { total: orders.length, counts, orders: list };
+  return { total: list.length, counts, orders: list };
 }
 
 /**
@@ -431,4 +448,31 @@ export async function shippingDaily(shop: string, since: Date, days: number) {
     avgDaysToShip: ship.map(avg),
     avgDaysInTransit: transit.map(avg),
   };
+}
+
+/** Stable id for a notice, used to remember dismissals. */
+export const noticeKey = (n: { kind: string; orderId: string; trackingNumber?: string | null }) =>
+  `${n.kind}:${n.orderId}:${n.trackingNumber ?? ""}`;
+
+/**
+ * Alerts for the tracker banners and the Alerts page: every notice from the lookback window
+ * (good news left out), minus orders the merchant hid. `dismissed` marks ones they closed.
+ */
+export async function trackerAlerts(shop: string, { now = new Date(), rules = DEFAULT_RULES }: { now?: Date; rules?: TrackingRules } = {}) {
+  const [notices, hidden, dismissed] = await Promise.all([
+    trackingNotices(shop, { now, since: new Date(now.getTime() - rules.lookbackDays * DAY), rules }),
+    db.hiddenOrder.findMany({ where: { shop }, select: { orderId: true } }),
+    db.dismissedNotice.findMany({ where: { shop }, select: { key: true, dismissedAt: true } }),
+  ]);
+  const hiddenIds = new Set(hidden.map((h) => h.orderId));
+  const dismissedAt = new Map(dismissed.map((d) => [d.key, d.dismissedAt]));
+  const rank = { urgent: 0, warning: 1, info: 2, good: 3 } as const;
+  const alerts = notices
+    .filter((n) => n.severity !== "good" && !hiddenIds.has(n.orderId))
+    .map((n) => {
+      const key = noticeKey(n);
+      return { ...n, key, dismissedAt: dismissedAt.get(key)?.toISOString() ?? null };
+    })
+    .sort((a, b) => rank[a.severity] - rank[b.severity] || (b.ageDays ?? 0) - (a.ageDays ?? 0));
+  return { alerts, hiddenIds };
 }

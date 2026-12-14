@@ -1,95 +1,121 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useLoaderData } from "react-router";
+import { useFetcher, useLoaderData, useSearchParams } from "react-router";
+import { useAppBridge } from "@shopify/app-bridge-react";
+import { AlertStack } from "../components/AlertStack";
+import { CarrierMark } from "../components/CarrierMark";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { businessDaysBetween, orderProgress, rulesFor, shippingStats, trackingNotices } from "../lib/tracking-rules.server";
-import { buildDigest, sendDigest, type DigestKind } from "../lib/digest.server";
-import { SECTION_LABELS, type NoticeItem, type Severity } from "../lib/notices";
-import { syncAll } from "../lib/sync.server";
+import { businessDaysBetween, orderProgress, rulesFor, shippingStats, trackerAlerts } from "../lib/tracking-rules.server";
 
 const DAY = 86_400_000;
 
+const RANGES = [
+  { key: "today", label: "Today" },
+  { key: "7d", label: "Last 7 days" },
+  { key: "month", label: "This month" },
+] as const;
+type RangeKey = (typeof RANGES)[number]["key"];
+
+// Midnight on the given wall-clock date in the shop's timezone, as a UTC instant.
+function zonedMidnight(y: number, m: number, d: number, tz: string) {
+  const guess = Date.UTC(y, m - 1, d);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).formatToParts(new Date(guess));
+  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value);
+  const asIfUtc = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
+  return new Date(guess - (asIfUtc - guess));
+}
+
+/** Current period and the matching previous one, for the metric comparisons. */
+function periodFor(range: RangeKey, now: Date, tz: string) {
+  const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(now)
+    .split("-")
+    .map(Number);
+  if (range === "today") {
+    const start = zonedMidnight(y, m, d, tz);
+    return { start, prevStart: new Date(start.getTime() - DAY), prevEnd: new Date(now.getTime() - DAY) };
+  }
+  if (range === "month") {
+    // Month to date vs the same span of last month.
+    const start = zonedMidnight(y, m, 1, tz);
+    const prevStart = zonedMidnight(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1, 1, tz);
+    return { start, prevStart, prevEnd: new Date(prevStart.getTime() + (now.getTime() - start.getTime())) };
+  }
+  const start = new Date(now.getTime() - 7 * DAY);
+  return { start, prevStart: new Date(now.getTime() - 14 * DAY), prevEnd: start };
+}
+
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
+  const param = new URL(request.url).searchParams.get("range");
+  const range: RangeKey = RANGES.some((r) => r.key === param) ? (param as RangeKey) : "7d";
   const shop = session.shop;
   const now = new Date();
   const shopRow = await db.shop.findUnique({ where: { domain: shop } });
+  const rules = rulesFor(shopRow?.rules);
 
   const weekAgo = new Date(now.getTime() - 7 * DAY);
-  const [notices, week, prevWeek, progress] = await Promise.all([
-    trackingNotices(shop, { now, since: new Date(now.getTime() - DAY), rules: rulesFor(shopRow?.rules) }),
-    shippingStats(shop, weekAgo, now),
-    shippingStats(shop, new Date(now.getTime() - 14 * DAY), weekAgo),
-    orderProgress(shop, weekAgo, now),
+  const period = periodFor(range, now, shopRow?.timezone ?? "UTC");
+  const [{ alerts, hiddenIds }, week, prevWeek] = await Promise.all([
+    trackerAlerts(shop, { now, rules }),
+    shippingStats(shop, period.start, now),
+    shippingStats(shop, period.prevStart, period.prevEnd),
   ]);
+  // Tracker: every order from the lookback window that's still in play, plus anything
+  // delivered in the last 7 days.
+  const progress = await orderProgress(shop, new Date(now.getTime() - rules.lookbackDays * DAY), now, {
+    deliveredSince: weekAgo,
+    hidden: hiddenIds,
+  });
 
   // Flag rows that are running behind, using the same thresholds as the notices.
-  const rules = rulesFor(shopRow?.rules);
   const orders = progress.orders.map((o) => {
     let late = false;
     if (o.stage === "ordered") late = businessDaysBetween(new Date(o.createdAt), now) >= rules.unshippedBusinessDays;
     else if (o.stage === "shipped" && o.shippedAt) late = businessDaysBetween(new Date(o.shippedAt), now) >= rules.noScanBusinessDays;
     else if (o.stage === "inTransit" && o.shippedAt) late = (now.getTime() - new Date(o.shippedAt).getTime()) / DAY >= rules.stalledDays;
-    return { ...o, late };
+    // Rows can be removed once they've been in the tracker for two weeks.
+    const removable = now.getTime() - new Date(o.createdAt).getTime() >= 14 * DAY;
+    return { ...o, late, removable };
   });
 
   return {
-    notices,
+    range,
+    alerts: alerts.filter((a) => !a.dismissedAt),
     week,
     prevWeek,
     progress: { ...progress, orders },
-    digestEmail: shopRow?.digestEmail ?? null,
   };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { admin, session } = await authenticate.admin(request);
+  const { session } = await authenticate.admin(request);
   const shop = session.shop;
   const form = await request.formData();
-  const kind = (form.get("kind") === "weekly" ? "weekly" : "daily") as DigestKind;
+  const intent = String(form.get("intent"));
+  const key = String(form.get("key") ?? "");
+  const orderId = String(form.get("orderId") ?? "");
 
-  await syncAll(admin, shop, { days: 60 });
-  const digest = await buildDigest(shop, kind);
-
-  if (form.get("intent") === "send") {
-    const sent = await sendDigest(digest.id);
-    return { ok: sent.ok, message: sent.ok ? "Digest sent" : `Built, but not sent: ${sent.error}` };
+  if (intent === "dismiss" && key) {
+    await db.dismissedNotice.upsert({ where: { shop_key: { shop, key } }, create: { shop, key }, update: {} });
+    return { ok: true, intent };
   }
-  return { ok: true, message: "Digest built" };
+  if (intent === "hide" && orderId) {
+    await db.hiddenOrder.upsert({ where: { shop_orderId: { shop, orderId } }, create: { shop, orderId }, update: {} });
+    return { ok: true, intent, orderId };
+  }
+  if (intent === "unhide" && orderId) {
+    await db.hiddenOrder.deleteMany({ where: { shop, orderId } });
+    return { ok: true, intent, orderId };
+  }
+  return { ok: false, intent };
 };
 
-const TONES: Record<Severity, "critical" | "warning" | "info" | "success"> = {
-  urgent: "critical",
-  warning: "warning",
-  info: "info",
-  good: "success",
-};
 
-function Notice({ item }: { item: NoticeItem }) {
-  return (
-    <s-box padding="base" borderWidth="base" borderRadius="base">
-      <s-stack gap="small-200">
-        <s-stack direction="inline" gap="small-200" alignItems="center">
-          <s-badge tone={TONES[item.severity]}>{SECTION_LABELS[item.severity]}</s-badge>
-          <s-link href={item.adminUrl} target="_top">
-            {item.title}
-          </s-link>
-          {item.customerName && <s-text color="subdued">{item.customerName}</s-text>}
-        </s-stack>
-        <s-text>{item.detail}</s-text>
-        {item.action && <s-text type="strong">→ {item.action}</s-text>}
-        {item.trackingUrl && (
-          <s-link href={item.trackingUrl} target="_blank">
-            Track {item.trackingNumber}
-            {item.carrier ? ` (${item.carrier})` : ""}
-          </s-link>
-        )}
-      </s-stack>
-    </s-box>
-  );
-}
 
 // Change from the previous period, coloured by whether it's good (a drop is good for
 // "days" metrics). Shown as a Polaris badge next to the value.
@@ -121,7 +147,31 @@ const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export default function Tracking() {
-  const { notices, week, prevWeek, progress } = useLoaderData<typeof loader>();
+  const { range, alerts, week, prevWeek, progress } = useLoaderData<typeof loader>();
+  const [params, setParams] = useSearchParams();
+  const pickRange = (key: RangeKey) => {
+    const next = new URLSearchParams(params);
+    next.set("range", key);
+    setParams(next, { preventScrollReset: true });
+  };
+  const fetcher = useFetcher<typeof action>();
+  const shopify = useAppBridge();
+  // Order picked for removal; the confirm modal reads it.
+  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
+  const dismissAlert = (a: { key: string }) => {
+    fetcher.submit({ intent: "dismiss", key: a.key }, { method: "post" });
+    shopify.toast.show("Alert dismissed. You can find it in Alerts.");
+  };
+  const removeOrder = () => {
+    if (!removing) return;
+    const { id, name } = removing;
+    fetcher.submit({ intent: "hide", orderId: id }, { method: "post" });
+    shopify.toast.show(`Removed ${name} from the tracker`, {
+      action: "Undo",
+      onAction: () => fetcher.submit({ intent: "unhide", orderId: id }, { method: "post" }),
+    });
+    setRemoving(null);
+  };
   // The stage whose orders are listed under the stage cards.
   const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(null);
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
@@ -158,7 +208,6 @@ export default function Tracking() {
     el.style.transform = "";
   }, [stage]);
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
-  const order: Severity[] = ["urgent", "warning", "info", "good"];
 
   return (
     <s-page heading="Order tracking">
@@ -174,6 +223,20 @@ export default function Tracking() {
               .trk-metric-row { display: flex; align-items: center; gap: .75rem; white-space: nowrap; }
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
+              .trk-table { overflow-x: auto; }
+              .trk-tr { display: grid; min-inline-size: 800px; align-items: center; column-gap: .75rem;
+                grid-template-columns: 5.5rem minmax(8rem, 1.3fr) 4.5rem 4.5rem 8.5rem 3.5rem minmax(9rem, 1.4fr) 6rem 2.25rem;
+                padding: .5rem .75rem; }
+              .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+              .trk-num { text-align: end; }
+              .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
+              .trk-carrier { display: block; flex: none; inline-size: 16px; block-size: 16px; object-fit: contain; }
+              .trk-td { border-block-end: 1px solid rgba(0,0,0,.07); cursor: pointer; border-radius: .5rem;
+                transition: background-color .15s ease; }
+              .trk-td:last-child { border-block-end: 0; }
+              .trk-td:hover { background: rgba(0,0,0,.035); }
+              .trk-rows.is-open .trk-td { animation: trk-row .4s cubic-bezier(.16,1,.3,1) both; }
+              @keyframes trk-row { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
               .trk-rows.is-open { animation: trk-wipe .5s cubic-bezier(.16,1,.3,1) both; }
               .trk-rows.is-switch { animation: trk-fade .22s ease both; }
               @keyframes trk-wipe {
@@ -185,7 +248,7 @@ export default function Tracking() {
               .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
               @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
               @media (prefers-reduced-motion: reduce) {
-                .trk-pop, .trk-rows { animation: none; }
+                .trk-pop, .trk-rows, .trk-td { animation: none !important; }
                 .trk-hl, .trk-pill { transition: none !important; }
               }
               .trk-hl.is-snap { transition: opacity .18s ease; }
@@ -209,6 +272,16 @@ export default function Tracking() {
             `}</style>
 
       <s-section heading="Shipments">
+        <s-button slot="accessory" variant="secondary" icon="calendar" commandFor="trk-range-menu" command="--toggle">
+          {RANGES.find((r) => r.key === range)!.label}
+        </s-button>
+        <s-menu id="trk-range-menu" accessibilityLabel="Time period for shipment metrics">
+          {RANGES.map((r) => (
+            <s-button key={r.key} icon={r.key === range ? "check" : undefined} onClick={() => pickRange(r.key)}>
+              {r.label}
+            </s-button>
+          ))}
+        </s-menu>
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(200px, 1fr))" gap="base">
           {[
             { label: "Shipped", hint: "Packages handed to a carrier", now: week.shipped, prev: prevWeek.shipped },
@@ -234,6 +307,8 @@ export default function Tracking() {
           })}
         </s-grid>
       </s-section>
+
+      {alerts.length > 0 && <AlertStack alerts={alerts} onDismiss={dismissAlert} />}
 
       <s-section heading="Orders in process">
         <s-badge slot="accessory" tone="neutral">{String(progress.total)}</s-badge>
@@ -307,68 +382,93 @@ export default function Tracking() {
               <s-box paddingBlockStart="base">
                 {shown.length ? (
                   <div key={stage} className={`trk-rows is-${listAnim}`}>
-                  <s-table>
-                    <s-table-header-row>
-                      <s-table-header listSlot="primary">Order</s-table-header>
-                      <s-table-header listSlot="secondary">Customer</s-table-header>
-                      <s-table-header>Ordered</s-table-header>
-                      {stage === "ordered" && <s-table-header>Days since ordered</s-table-header>}
-                      {(stage === "shipped" || stage === "inTransit") && <s-table-header>Shipped</s-table-header>}
-                      {(stage === "shipped" || stage === "inTransit") && <s-table-header>Days since shipped</s-table-header>}
-                      {stage === "delivered" && <s-table-header>Days to delivery</s-table-header>}
-                      <s-table-header format="numeric">Items</s-table-header>
-                      {stage !== "ordered" && <s-table-header>Tracking</s-table-header>}
-                      <s-table-header format="currency">Total</s-table-header>
-                    </s-table-header-row>
-                    <s-table-body>
-                      {shown.map((o) => (
-                        <s-table-row key={o.id} clickDelegate={`tr-order-${o.id}`}>
-                          <s-table-cell>
-                            <s-link id={`tr-order-${o.id}`} href={o.adminUrl} target="_top">{o.name}</s-link>
-                          </s-table-cell>
-                          <s-table-cell>{o.customerName ?? "No customer"}</s-table-cell>
-                          <s-table-cell>{shortDate(o.createdAt)}</s-table-cell>
-                          {stage === "ordered" && (
-                            <s-table-cell>
-                              <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.createdAt, null)}</s-badge>
-                            </s-table-cell>
-                          )}
-                          {(stage === "shipped" || stage === "inTransit") && (
-                            <s-table-cell>{o.shippedAt ? shortDate(o.shippedAt) : ""}</s-table-cell>
-                          )}
-                          {(stage === "shipped" || stage === "inTransit") && (
-                            <s-table-cell>
-                              {o.shippedAt && (
-                                <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.shippedAt, null)}</s-badge>
+                    {/* Custom table (by request) with one fixed column layout for every stage, so
+                        Customer, dates, Items and Total stay put when you switch. Polaris type and
+                        surfaces inside; the grid itself is custom. */}
+                    <div className="trk-table" role="table" aria-label={`${STAGES.find((x) => x.key === stage)!.label} orders`}>
+                      <s-box background="subdued" borderRadius="base">
+                        <div className="trk-tr trk-th" role="row">
+                          {[
+                            "Order",
+                            "Customer",
+                            "Ordered",
+                            stage === "ordered" ? "" : "Shipped",
+                            stage === "ordered" ? "Days since ordered" : stage === "delivered" ? "Days to delivery" : "Days since shipped",
+                            "Items",
+                            stage === "ordered" ? "" : "Tracking",
+                            "Total",
+                            "",
+                          ].map((h, c) => (
+                            <div role="columnheader" key={c} className={c === 5 || c === 7 ? "trk-num" : undefined}>
+                              <s-text color="subdued" fontWeight="medium">{h}</s-text>
+                            </div>
+                          ))}
+                        </div>
+                      </s-box>
+                      {shown.map((o, r) => {
+                        const pill =
+                          stage === "ordered" ? (
+                            <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.createdAt, null)}</s-badge>
+                          ) : stage === "delivered" ? (
+                            o.deliveredAt && <s-badge tone="success">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>
+                          ) : (
+                            o.shippedAt && <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.shippedAt, null)}</s-badge>
+                          );
+                        return (
+                          <div
+                            key={o.id}
+                            role="row"
+                            className="trk-tr trk-td"
+                            style={{ animationDelay: `${Math.min(r, 10) * 40}ms` }}
+                            tabIndex={-1}
+                            onClick={(e) => {
+                              // Whole row opens the order; the tracking link keeps its own target.
+                              if ((e.target as HTMLElement).closest("a, s-link, s-button")) return;
+                              window.open(o.adminUrl, "_top");
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && e.target === e.currentTarget) window.open(o.adminUrl, "_top");
+                            }}
+                          >
+                            <div role="cell">
+                              <s-link href={o.adminUrl} target="_top">{o.name}</s-link>
+                            </div>
+                            <div role="cell"><s-text>{o.customerName ?? "No customer"}</s-text></div>
+                            <div role="cell"><s-text>{shortDate(o.createdAt)}</s-text></div>
+                            <div role="cell"><s-text>{stage !== "ordered" && o.shippedAt ? shortDate(o.shippedAt) : ""}</s-text></div>
+                            <div role="cell">{pill}</div>
+                            <div role="cell" className="trk-num"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
+                            <div role="cell">
+                              {stage === "ordered" ? null : (
+                                <span className="trk-track">
+                                  <CarrierMark carrier={o.carrier} />
+                                  {o.trackingUrl && o.trackingNumber ? (
+                                    <s-link href={o.trackingUrl} target="_blank" accessibilityLabel={`Track ${o.trackingNumber} on ${o.carrier ?? "the carrier site"}`}>
+                                      {o.trackingNumber}
+                                    </s-link>
+                                  ) : (
+                                    <s-text>{o.trackingNumber ?? ""}</s-text>
+                                  )}
+                                </span>
                               )}
-                            </s-table-cell>
-                          )}
-                          {stage === "delivered" && (
-                            <s-table-cell>
-                              {o.deliveredAt && <s-badge tone="success">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>}
-                            </s-table-cell>
-                          )}
-                          <s-table-cell>{o.itemCount ?? ""}</s-table-cell>
-                          {stage !== "ordered" && (
-                            <s-table-cell>
-                              {o.trackingNumber ? (
-                                o.trackingUrl ? (
-                                  <s-link href={o.trackingUrl} target="_blank" accessibilityLabel={`Track ${o.trackingNumber} on ${o.carrier ?? "the carrier site"}`}>
-                                    {`${o.carrier ? `${o.carrier} ` : ""}${o.trackingNumber}`}
-                                  </s-link>
-                                ) : (
-                                  `${o.carrier ? `${o.carrier} ` : ""}${o.trackingNumber}`
-                                )
-                              ) : (
-                                o.carrier ?? ""
+                            </div>
+                            <div role="cell" className="trk-num"><s-text>{money(o.total, o.currency)}</s-text></div>
+                            <div role="cell" className="trk-num">
+                              {o.removable && (
+                                <s-button
+                                  variant="tertiary"
+                                  icon="delete"
+                                  accessibilityLabel={`Remove ${o.name} from the tracker`}
+                                  commandFor="trk-remove-modal"
+                                  command="--show"
+                                  onClick={() => setRemoving({ id: o.id, name: o.name })}
+                                />
                               )}
-                            </s-table-cell>
-                          )}
-                          <s-table-cell>{money(o.total, o.currency)}</s-table-cell>
-                        </s-table-row>
-                      ))}
-                    </s-table-body>
-                  </s-table>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 ) : (
                   <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
@@ -378,25 +478,21 @@ export default function Tracking() {
             )}
           </>
         ) : (
-          <s-paragraph color="subdued">No orders in the last 7 days.</s-paragraph>
+          <s-paragraph color="subdued">No orders in process right now.</s-paragraph>
         )}
       </s-section>
 
-      <s-section heading={`Notices (${notices.length})`}>
-        {notices.length ? (
-          <s-stack gap="base">
-            {order.flatMap((sev) =>
-              notices
-                .filter((n) => n.severity === sev)
-                .map((item) => (
-                  <Notice key={`${item.kind}-${item.orderId}-${item.trackingNumber ?? ""}`} item={item} />
-                )),
-            )}
-          </s-stack>
-        ) : (
-          <s-paragraph>Nothing to flag right now. Shipments that stall, run late, fail or get delivered will show up here.</s-paragraph>
-        )}
-      </s-section>
+      <s-modal id="trk-remove-modal" heading="Remove from tracker?">
+        <s-paragraph>
+          {`${removing?.name ?? "This order"} and its alerts will be hidden from Store Notice. Nothing changes in Shopify.`}
+        </s-paragraph>
+        <s-button slot="primary-action" variant="primary" tone="critical" commandFor="trk-remove-modal" command="--hide" onClick={removeOrder}>
+          Remove
+        </s-button>
+        <s-button slot="secondary-actions" commandFor="trk-remove-modal" command="--hide">
+          Cancel
+        </s-button>
+      </s-modal>
     </s-page>
   );
 }

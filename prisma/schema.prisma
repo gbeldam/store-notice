@@ -220,3 +220,21 @@ model Digest {
 
   @@index([shop, generatedAt])
 }
+
+/// Notices (tracker alert banners) a merchant dismissed. Key = kind:orderId:trackingNumber.
+model DismissedNotice {
+  shop        String
+  key         String
+  dismissedAt DateTime @default(now())
+
+  @@id([shop, key])
+}
+
+/// Orders a merchant removed from the tracker. Hidden in this app only; Shopify is untouched.
+model HiddenOrder {
+  shop     String
+  orderId  String
+  hiddenAt DateTime @default(now())
+
+  @@id([shop, orderId])
+}
