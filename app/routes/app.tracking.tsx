@@ -261,7 +261,7 @@ export default function Tracking() {
               /* The Polaris table renders its rows itself, so animate the whole table: a quick
                  top-to-bottom wipe that replays whenever the stage changes. */
               .trk-tr { display: grid; align-items: center; column-gap: .75rem;
-                grid-template-columns: 4.25rem minmax(0, 1.2fr) 3.75rem 3.75rem 8.25rem minmax(0, 1.6fr) 3rem 5.5rem 2rem;
+                grid-template-columns: 4.25rem minmax(0, 1fr) 20.5rem minmax(0, 1.3fr) 3rem 5.5rem 2rem;
                 padding: .5rem .75rem; }
               .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
               .trk-num { text-align: end; }
@@ -269,6 +269,13 @@ export default function Tracking() {
               .trk-hcell { animation: trk-fade .22s ease both; }
               .trk-skel { border-radius: .375rem; background: rgba(0,0,0,.07); animation: trk-skel 1.2s ease-in-out infinite; }
               @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+              /* Row timeline: pills joined by a dotted track. Every pill but the last sits in a
+                 fixed-width step, so pills line up down the column; the dots fill the rest. */
+              .trk-time { display: flex; align-items: center; }
+              .trk-time-step { display: flex; align-items: center; flex: none; inline-size: 7.5rem; }
+              .trk-dots { flex: 1; block-size: 6px; margin-inline: .375rem;
+                background: radial-gradient(circle, rgba(0,0,0,.22) 1.5px, transparent 2px) 0 50% / 6px 6px space no-repeat;
+                background-repeat: space no-repeat; }
               .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
               .trk-carrier { display: block; flex: none; inline-size: 16px; block-size: 16px; object-fit: contain; }
               .trk-td { border-block-end: 1px solid rgba(0,0,0,.07); cursor: pointer; border-radius: .5rem;
@@ -446,15 +453,13 @@ export default function Tracking() {
                           {[
                             "Order",
                             "Customer",
-                            "Ordered",
-                            stage === "ordered" ? "" : "Shipped",
-                            stage === "ordered" ? "Days since ordered" : stage === "delivered" ? "Days to delivery" : "Days since shipped",
+                            "",
                             stage === "ordered" ? "" : "Tracking",
                             "Items",
                             "Total",
                             "",
                           ].map((h, c) => (
-                            <div role="columnheader" key={`${c}-${h}`} className={`trk-hcell${c === 6 || c === 7 ? " trk-num" : ""}`}>
+                            <div role="columnheader" key={`${c}-${h}`} className={`trk-hcell${c === 4 || c === 5 ? " trk-num" : ""}`}>
                               <s-text color="subdued" fontWeight="medium">{h}</s-text>
                             </div>
                           ))}
@@ -463,14 +468,28 @@ export default function Tracking() {
                       {/* Only the rows re-mount on a stage switch; the header stays put. */}
                       <div key={stage} className={`trk-body is-${listAnim}`}>
                       {shown.map((o, r) => {
-                        const pill =
-                          stage === "ordered" ? (
-                            <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.createdAt, null)}</s-badge>
-                          ) : stage === "delivered" ? (
-                            o.deliveredAt && <s-badge tone="success">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>
+                        // Ordered → (Shipped) → days so far, or Ordered → days to delivery.
+                        const step = (badge: React.ReactNode, k: string) => (
+                          <span key={k} className="trk-time-step">
+                            {badge}
+                            <span className="trk-dots" aria-hidden="true" />
+                          </span>
+                        );
+                        const timeline = [
+                          step(<s-badge icon="order">{shortDate(o.createdAt)}</s-badge>, "o"),
+                          stage !== "ordered" && stage !== "delivered" && o.shippedAt
+                            ? step(<s-badge icon="package">{shortDate(o.shippedAt)}</s-badge>, "s")
+                            : null,
+                          stage === "delivered" ? (
+                            o.deliveredAt && (
+                              <s-badge key="d" tone="success" icon="check-circle">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>
+                            )
                           ) : (
-                            o.shippedAt && <s-badge tone={o.late ? "warning" : "neutral"}>{dayCount(o.shippedAt, null)}</s-badge>
-                          );
+                            <s-badge key="c" tone={o.late ? "warning" : "neutral"} icon="clock">
+                              {dayCount(stage === "ordered" || !o.shippedAt ? o.createdAt : o.shippedAt, null)}
+                            </s-badge>
+                          ),
+                        ];
                         return (
                           <div
                             key={o.id}
@@ -491,9 +510,7 @@ export default function Tracking() {
                               <s-link href={o.adminUrl} target="_top">{o.name}</s-link>
                             </div>
                             <div role="cell"><s-text>{o.customerName ?? "No customer"}</s-text></div>
-                            <div role="cell"><s-text>{shortDate(o.createdAt)}</s-text></div>
-                            <div role="cell"><s-text>{stage !== "ordered" && o.shippedAt ? shortDate(o.shippedAt) : ""}</s-text></div>
-                            <div role="cell">{pill}</div>
+                            <div role="cell"><div className="trk-time">{timeline}</div></div>
                             <div role="cell">
                               {stage === "ordered" ? null : (
                                 <span className="trk-track">
