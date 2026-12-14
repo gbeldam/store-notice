@@ -271,11 +271,15 @@ export default function Tracking() {
               @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
               /* Row timeline: pills joined by a dotted track. Every pill but the last sits in a
                  fixed-width step, so pills line up down the column; the dots fill the rest. */
+              /* Every pill sits in a fixed-width slot, so each row's timeline is the same width and
+                 lines up when centred; three dots sit centred in the gap after each pill. */
+              .trk-time-cell { display: flex; justify-content: center; }
+              .trk-time-cell.is-wide { grid-column: span 2; }
               .trk-time { display: flex; align-items: center; }
               .trk-time-step { display: flex; align-items: center; flex: none; inline-size: 7.5rem; }
-              .trk-dots { flex: 1; block-size: 6px; margin-inline: .375rem;
-                background: radial-gradient(circle, rgba(0,0,0,.22) 1.5px, transparent 2px) 0 50% / 6px 6px space no-repeat;
-                background-repeat: space no-repeat; }
+              .trk-time-end { display: flex; flex: none; inline-size: 5.75rem; }
+              .trk-dots { flex: 1; display: flex; justify-content: center; gap: 3px; }
+              .trk-dots > i { inline-size: 3px; block-size: 3px; border-radius: 50%; background: rgba(0,0,0,.22); }
               .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
               .trk-carrier { display: block; flex: none; inline-size: 16px; block-size: 16px; object-fit: contain; }
               .trk-td { border-block-end: 1px solid rgba(0,0,0,.07); cursor: pointer; border-radius: .5rem;
@@ -472,7 +476,7 @@ export default function Tracking() {
                         const step = (badge: React.ReactNode, k: string) => (
                           <span key={k} className="trk-time-step">
                             {badge}
-                            <span className="trk-dots" aria-hidden="true" />
+                            <span className="trk-dots" aria-hidden="true"><i /><i /><i /></span>
                           </span>
                         );
                         const timeline = [
@@ -480,15 +484,17 @@ export default function Tracking() {
                           stage !== "ordered" && stage !== "delivered" && o.shippedAt
                             ? step(<s-badge icon="package">{shortDate(o.shippedAt)}</s-badge>, "s")
                             : null,
-                          stage === "delivered" ? (
-                            o.deliveredAt && (
-                              <s-badge key="d" tone="success" icon="check-circle">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>
-                            )
-                          ) : (
-                            <s-badge key="c" tone={o.late ? "warning" : "neutral"} icon="clock">
-                              {dayCount(stage === "ordered" || !o.shippedAt ? o.createdAt : o.shippedAt, null)}
-                            </s-badge>
-                          ),
+                          <span key="end" className="trk-time-end">
+                            {stage === "delivered" ? (
+                              o.deliveredAt && (
+                                <s-badge tone="success" icon="check-circle">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>
+                              )
+                            ) : (
+                              <s-badge tone={o.late ? "warning" : "neutral"} icon="clock">
+                                {dayCount(stage === "ordered" || !o.shippedAt ? o.createdAt : o.shippedAt, null)}
+                              </s-badge>
+                            )}
+                          </span>,
                         ];
                         return (
                           <div
@@ -510,9 +516,13 @@ export default function Tracking() {
                               <s-link href={o.adminUrl} target="_top">{o.name}</s-link>
                             </div>
                             <div role="cell"><s-text>{o.customerName ?? "No customer"}</s-text></div>
-                            <div role="cell"><div className="trk-time">{timeline}</div></div>
+                            {/* Ordered rows have no tracking, so the timeline centres across both columns. */}
+                            <div role="cell" className={`trk-time-cell${stage === "ordered" ? " is-wide" : ""}`}>
+                              <div className="trk-time">{timeline}</div>
+                            </div>
+                            {stage !== "ordered" && (
                             <div role="cell">
-                              {stage === "ordered" ? null : (
+                              {(
                                 <span className="trk-track">
                                   <CarrierMark carrier={o.carrier} />
                                   {o.trackingUrl && o.trackingNumber ? (
@@ -525,6 +535,7 @@ export default function Tracking() {
                                 </span>
                               )}
                             </div>
+                            )}
                             <div role="cell" className="trk-num"><s-text>{o.itemCount === null ? "" : String(o.itemCount)}</s-text></div>
                             <div role="cell" className="trk-num"><s-text>{money(o.total, o.currency)}</s-text></div>
                             <div role="cell" className="trk-num">
