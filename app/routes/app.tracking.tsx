@@ -248,6 +248,8 @@ export default function Tracking() {
                 padding: .5rem .75rem; }
               .trk-tr > div { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
               .trk-num { text-align: end; }
+              /* A header label that changes between stages fades in; the rest stay still. */
+              .trk-hcell { animation: trk-fade .22s ease both; }
               .trk-skel { border-radius: .375rem; background: rgba(0,0,0,.07); animation: trk-skel 1.2s ease-in-out infinite; }
               @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
               .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
@@ -256,10 +258,10 @@ export default function Tracking() {
                 transition: background-color .15s ease; }
               .trk-td:last-child { border-block-end: 0; }
               .trk-td:hover { background: rgba(0,0,0,.035); }
-              .trk-rows.is-open .trk-td { animation: trk-row .4s cubic-bezier(.16,1,.3,1) both; }
+              .trk-body.is-open .trk-td { animation: trk-row .4s cubic-bezier(.16,1,.3,1) both; }
               @keyframes trk-row { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
-              .trk-rows.is-open { animation: trk-wipe .5s cubic-bezier(.16,1,.3,1) both; }
-              .trk-rows.is-switch { animation: trk-fade .22s ease both; }
+              .trk-rows { animation: trk-wipe .5s cubic-bezier(.16,1,.3,1) both; }
+              .trk-body.is-switch { animation: trk-fade .22s ease both; }
               @keyframes trk-wipe {
                 from { clip-path: inset(0 0 100% 0); opacity: 0; transform: translateY(-10px); }
                 60% { opacity: 1; }
@@ -269,7 +271,7 @@ export default function Tracking() {
               .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
               @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
               @media (prefers-reduced-motion: reduce) {
-                .trk-pop, .trk-rows, .trk-td { animation: none !important; }
+                .trk-pop, .trk-rows, .trk-body, .trk-hcell, .trk-td { animation: none !important; }
                 .trk-hl, .trk-pill { transition: none !important; }
               }
               .trk-hl.is-snap { transition: opacity .18s ease; }
@@ -288,9 +290,12 @@ export default function Tracking() {
                  exactly where the hover highlight starts and ends. The rounded bar end is pushed
                  past the clip on the outer side and kept on the icon side. */
               .trk-seg { overflow: hidden; }
-              /* Shipped = label made, not yet scanned: dashed line, cut from the Polaris bar with a mask. */
-              .trk-seg-dash { -webkit-mask-image: repeating-linear-gradient(115deg, #000 0 6px, transparent 6px 10px);
-                mask-image: repeating-linear-gradient(115deg, #000 0 6px, transparent 6px 10px); }
+              /* Shipped = label made, not yet scanned: angled dashes cut from the Polaris bar with a
+                 mask. The dash tile repeats with "round", so each run is a whole number of dashes and
+                 never ends in a sliver; both ends are cut flat so no rounded tip pokes out. */
+              .trk-seg-dash { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 8' preserveAspectRatio='none'%3E%3Cpath d='M2.2 0H6.2L4 8H0Z'/%3E%3C/svg%3E") 0 0 / 7px 100% round no-repeat;
+                mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 8' preserveAspectRatio='none'%3E%3Cpath d='M2.2 0H6.2L4 8H0Z'/%3E%3C/svg%3E") 0 0 / 7px 100% round no-repeat; mask-repeat: round no-repeat; -webkit-mask-repeat: round no-repeat; }
+              .trk-seg-dash > s-progress { margin-inline: -16px !important; }
               .trk-seg-start > s-progress { display: block; margin-inline-start: -16px; }
               .trk-seg-end > s-progress { display: block; margin-inline-end: -16px; }
             `}</style>
@@ -411,7 +416,7 @@ export default function Tracking() {
               <div className="trk-list">
               <s-box paddingBlockStart="base">
                 {shown.length ? (
-                  <div key={stage} className={`trk-rows is-${listAnim}`}>
+                  <div className="trk-rows">
                     {/* Custom table (by request) with one fixed column layout for every stage, so
                         Customer, dates, Items and Total stay put when you switch. Polaris type and
                         surfaces inside; the grid itself is custom. */}
@@ -429,12 +434,14 @@ export default function Tracking() {
                             "Total",
                             "",
                           ].map((h, c) => (
-                            <div role="columnheader" key={c} className={c === 6 || c === 7 ? "trk-num" : undefined}>
+                            <div role="columnheader" key={`${c}-${h}`} className={`trk-hcell${c === 6 || c === 7 ? " trk-num" : ""}`}>
                               <s-text color="subdued" fontWeight="medium">{h}</s-text>
                             </div>
                           ))}
                         </div>
                       </s-box>
+                      {/* Only the rows re-mount on a stage switch; the header stays put. */}
+                      <div key={stage} className={`trk-body is-${listAnim}`}>
                       {shown.map((o, r) => {
                         const pill =
                           stage === "ordered" ? (
@@ -498,6 +505,7 @@ export default function Tracking() {
                           </div>
                         );
                       })}
+                      </div>
                     </div>
                   </div>
                 ) : (

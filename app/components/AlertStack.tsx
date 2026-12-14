@@ -63,7 +63,7 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
     pillFrom.current = null;
     if (!el || from === null || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const dy = from - el.getBoundingClientRect().top;
-    if (dy) el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.22,1,.36,1)" });
+    if (dy) el.animate([{ transform: `translate(-50%, ${dy}px)` }, { transform: "translate(-50%, 0)" }], { duration: 420, easing: "cubic-bezier(.22,1,.36,1)" });
   }, [open]);
 
   // Mirror of the open animation: each card glides up from its row in the list to its place
@@ -100,7 +100,7 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
   };
 
   return (
-    <div className={`als${open && list.length > 1 ? " is-open" : ""}`}>
+    <div className={`als${open && list.length > 1 ? " is-open" : ""}${stacked ? " is-stacked" : ""}`}>
       <style>{`
         .als-deck { display: grid; position: relative; }
         .als-card { grid-area: 1 / 1; transform-origin: 50% 0;
@@ -121,8 +121,10 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
         /* One pill under the stack, centred. Stacked: a hover hint ("Show all N alerts").
            Open: the "Show less" control. It glides down with the stack as it unfolds. */
         .als.is-open { padding-block-end: 2.25rem; }
-        .als-pillrow { position: absolute; inset-inline: 0; inset-block-start: 100%; padding-block-start: 6px;
-          display: flex; justify-content: center; z-index: 5; pointer-events: none; }
+        /* The pill's row (with the 6px gap above it) is part of the stack's hover area, so the
+           cursor can move straight down onto the pill without it disappearing. */
+        .als-pillrow { position: absolute; inset-inline-start: 50%; transform: translateX(-50%);
+          inset-block-start: 100%; padding-block-start: 6px; z-index: 5; }
         .als.is-open .als-pillrow { inset-block-start: auto; inset-block-end: 0; }
         .als-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: .25rem;
           white-space: nowrap; padding: .25rem .5rem; border-radius: .5rem; background: #303030; color: #fff;
@@ -130,11 +132,9 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
           opacity: 0; transform: translateY(-4px); cursor: pointer;
           /* Short delay before hiding, so the cursor can cross from the stack onto the pill. */
           transition: opacity .16s ease .15s, transform .2s cubic-bezier(.22,1,.36,1) .15s, background-color .15s ease; }
-        .als-deck.is-stacked:hover + .als-pillrow .als-pill { opacity: 1; transform: none; pointer-events: auto;
-          transition-delay: .35s, .35s, 0s; }
-        .als-pillrow .als-pill:hover, .als-pill:focus-visible { opacity: 1; transform: none; pointer-events: auto;
-          transition-delay: 0s; background: #1a1a1a; }
-        .als.is-open .als-pill { opacity: 1; transform: none; pointer-events: auto; cursor: pointer; }
+        .als.is-stacked:hover .als-pill { opacity: 1; transform: none; transition-delay: .35s, .35s, 0s; }
+        .als-pill:hover, .als-pill:focus-visible { opacity: 1; transform: none; transition-delay: 0s; background: #1a1a1a; }
+        .als.is-open .als-pill { opacity: 1; transform: none; }
         .als.is-open .als-pill:hover { background: #1a1a1a; }
         .als-pill:focus-visible { outline: 2px solid #303030; outline-offset: 2px; }
         .als-pill s-icon { display: block; filter: brightness(0) invert(1); }
