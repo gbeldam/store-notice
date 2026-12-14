@@ -25,6 +25,9 @@ const TONE: Record<Severity, "critical" | "warning" | "info" | "success"> = {
  */
 export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDismiss: (a: TrackerAlert) => void }) {
   const [open, setOpen] = useState(false);
+  // After "Show less", the pill stays hidden until the cursor leaves the stack, so it doesn't
+  // reappear as "Show all" under the cursor.
+  const [pillOff, setPillOff] = useState(false);
   const [gone, setGone] = useState<Set<string>>(new Set());
   const topRef = useRef<HTMLDivElement>(null);
   const [topH, setTopH] = useState<number | null>(null);
@@ -48,7 +51,8 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
   const deckRef = useRef<HTMLDivElement>(null);
   const cardsFrom = useRef<Map<string, number> | null>(null);
   const toggle = (next: boolean) => {
-    pillFrom.current = pillRef.current?.getBoundingClientRect().top ?? null;
+    pillFrom.current = next ? (pillRef.current?.getBoundingClientRect().top ?? null) : null;
+    setPillOff(!next);
     // Closing: remember where each card sits in the open list, so it can slide back into the deck.
     if (!next && deckRef.current) {
       cardsFrom.current = new Map(
@@ -100,7 +104,10 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
   };
 
   return (
-    <div className={`als${open && list.length > 1 ? " is-open" : ""}${stacked ? " is-stacked" : ""}`}>
+    <div
+      className={`als${open && list.length > 1 ? " is-open" : ""}${stacked ? " is-stacked" : ""}${pillOff ? " pill-off" : ""}`}
+      onMouseLeave={() => setPillOff(false)}
+    >
       <style>{`
         .als-deck { display: grid; position: relative; }
         .als-card { grid-area: 1 / 1; transform-origin: 50% 0;
@@ -137,6 +144,7 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
         .als.is-open .als-pill { opacity: 1; transform: none; }
         .als.is-open .als-pill:hover { background: #1a1a1a; }
         .als-pill:focus-visible { outline: 2px solid #303030; outline-offset: 2px; }
+        .als.pill-off .als-pill { opacity: 0 !important; transition: none !important; pointer-events: none; }
         .als-pill s-icon { display: block; filter: brightness(0) invert(1); }
         @media (prefers-reduced-motion: reduce) { .als-card { transition: none; animation: none !important; } }
       `}</style>

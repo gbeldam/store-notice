@@ -232,7 +232,19 @@ export default function Tracking() {
     el.style.transition = "transform .42s cubic-bezier(.22,1,.36,1)";
     el.style.transform = "";
   }, [stage]);
-  const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
+  // Shipped / In transit: most recently shipped first. Delivered: fastest order-to-delivery first.
+  const ms = (d?: string | null) => (d ? new Date(d).getTime() : 0);
+  const shown = stage
+    ? progress.orders
+        .filter((o) => o.stage === stage)
+        .sort((x, y) =>
+          stage === "delivered"
+            ? ms(x.deliveredAt) - ms(x.createdAt) - (ms(y.deliveredAt) - ms(y.createdAt))
+            : stage === "shipped" || stage === "inTransit"
+              ? ms(y.shippedAt) - ms(x.shippedAt)
+              : 0,
+        )
+    : [];
 
   return (
     <s-page heading="Order tracking">
