@@ -271,14 +271,14 @@ export default function Tracking() {
               @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
               /* Row timeline: pills joined by a dotted track. Every pill but the last sits in a
                  fixed-width step, so pills line up down the column; the dots fill the rest. */
-              /* Every pill sits in a fixed-width slot, so each row's timeline is the same width and
-                 lines up when centred; three dots sit centred in the gap after each pill. */
+              /* Pills sit snug against three dots. The timeline box has a fixed width per stage
+                 and is centred, so every row starts at the same spot. */
               .trk-time-cell { display: flex; justify-content: center; }
               .trk-time-cell.is-wide { grid-column: span 2; }
-              .trk-time { display: flex; align-items: center; }
-              .trk-time-step { display: flex; align-items: center; flex: none; inline-size: 7.5rem; }
-              .trk-time-end { display: flex; flex: none; inline-size: 5.75rem; }
-              .trk-dots { flex: 1; display: flex; justify-content: center; gap: 3px; }
+              .trk-time { display: flex; align-items: center; inline-size: 12rem; }
+              .trk-time.is-3 { inline-size: 18.5rem; }
+              .trk-time-step, .trk-time-end { display: flex; align-items: center; flex: none; }
+              .trk-dots { display: flex; gap: 3px; margin-inline: 5px; }
               .trk-dots > i { inline-size: 3px; block-size: 3px; border-radius: 50%; background: rgba(0,0,0,.22); }
               .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
               .trk-carrier { display: block; flex: none; inline-size: 16px; block-size: 16px; object-fit: contain; }
@@ -518,7 +518,7 @@ export default function Tracking() {
                             <div role="cell"><s-text>{o.customerName ?? "No customer"}</s-text></div>
                             {/* Ordered rows have no tracking, so the timeline centres across both columns. */}
                             <div role="cell" className={`trk-time-cell${stage === "ordered" ? " is-wide" : ""}`}>
-                              <div className="trk-time">{timeline}</div>
+                              <div className={`trk-time${stage === "shipped" || stage === "inTransit" ? " is-3" : ""}`}>{timeline}</div>
                             </div>
                             {stage !== "ordered" && (
                             <div role="cell">
