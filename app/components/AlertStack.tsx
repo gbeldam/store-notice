@@ -112,17 +112,17 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
         .als-deck { display: grid; position: relative; }
         .als-card { grid-area: 1 / 1; transform-origin: 50% 0;
           transition: transform .38s cubic-bezier(.22,1,.36,1), opacity .25s ease; }
-        .als-deck.is-stacked { cursor: pointer; padding-block-end: calc(min(var(--n), 2) * 10px); }
+        .als-deck.is-stacked { cursor: pointer; padding-block-end: calc(min(var(--n), 2) * 8px); }
         /* Cards behind shrink from their bottom edge, so the full offset shows as a visible lip
            under the top banner (scaling from the top used to eat most of it). */
         .als-deck.is-stacked .als-card:not(:first-child) { overflow: hidden; block-size: var(--h);
           transform-origin: 50% 100%; border-radius: .75rem;
-          transform: translateY(calc(var(--k) * 10px)) scale(calc(1 - var(--k) * .04)); pointer-events: none; }
+          transform: translateY(calc(var(--k) * 8px)) scale(calc(1 - var(--k) * .035)); pointer-events: none; }
         .als-deck.is-stacked .als-card:nth-child(n+4) { opacity: 0; }
         /* Each card further down the deck is a touch darker, so the layers read as a stack. */
         .als-deck.is-stacked .als-card:not(:first-child) { filter: brightness(calc(1 - var(--k) * .07)); }
         .als-deck.is-stacked:hover .als-card:not(:first-child) {
-          transform: translateY(calc(var(--k) * 13px)) scale(calc(1 - var(--k) * .04)); }
+          transform: translateY(calc(var(--k) * 11px)) scale(calc(1 - var(--k) * .035)); }
         .als-deck.is-open { display: flex; flex-direction: column; gap: .5rem; }
         .als-deck.is-open .als-card:not(:first-child) { animation: als-in .42s cubic-bezier(.22,1,.36,1) both;
           animation-delay: calc(min(var(--k), 6) * 45ms); }
