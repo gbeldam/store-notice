@@ -246,6 +246,26 @@ export default function Tracking() {
         )
     : [];
 
+  // Each timeline slot is as wide as its widest pill in the list (plus room for the dots), so
+  // pills line up row to row with the least spacing possible. Re-measured as badges render.
+  const tableRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const t = tableRef.current;
+    if (!t) return;
+    const measure = () => {
+      const max = [0, 0, 0];
+      t.querySelectorAll<HTMLElement>("[data-slot]").forEach((el) => {
+        const i = Number(el.dataset.slot);
+        max[i] = Math.max(max[i], el.getBoundingClientRect().width);
+      });
+      max.forEach((m, i) => t.style.setProperty(`--trk-s${i}`, `${Math.ceil(m)}px`));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    t.querySelectorAll("[data-slot]").forEach((el) => ro.observe(el));
+    return () => ro.disconnect();
+  }, [stage, progress]);
+
   return (
     <s-page heading="Order tracking">
             {/* Layout and motion CSS only; colour and type stay Polaris. */}
@@ -271,14 +291,17 @@ export default function Tracking() {
               @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
               /* Row timeline: pills joined by a dotted track. Every pill but the last sits in a
                  fixed-width step, so pills line up down the column; the dots fill the rest. */
-              /* Pills sit snug against three dots. The timeline box has a fixed width per stage
-                 and is centred, so every row starts at the same spot. */
+              /* Each slot is sized to its widest pill (measured) plus the dots, so pills line up
+                 down the column as tightly as possible; the timeline is centred in its cell. */
               .trk-time-cell { display: flex; justify-content: center; }
               .trk-time-cell.is-wide { grid-column: span 2; }
-              .trk-time { display: flex; align-items: center; inline-size: 12rem; }
-              .trk-time.is-3 { inline-size: 18.5rem; }
+              .trk-time { display: flex; align-items: center; }
               .trk-time-step, .trk-time-end { display: flex; align-items: center; flex: none; }
-              .trk-dots { display: flex; gap: 3px; margin-inline: 5px; }
+              .trk-time-step.is-s0 { inline-size: calc(var(--trk-s0, 5.5rem) + 31px); }
+              .trk-time-step.is-s1 { inline-size: calc(var(--trk-s1, 5.5rem) + 31px); }
+              .trk-time-end { inline-size: var(--trk-s2, 5.5rem); }
+              .trk-slot { display: inline-flex; flex: none; }
+              .trk-dots { flex: 1; display: flex; justify-content: center; gap: 3px; }
               .trk-dots > i { inline-size: 3px; block-size: 3px; border-radius: 50%; background: rgba(0,0,0,.22); }
               .trk-track { display: inline-flex; align-items: center; gap: .375rem; max-inline-size: 100%; }
               .trk-carrier { display: block; flex: none; inline-size: 16px; block-size: 16px; object-fit: contain; }
@@ -451,7 +474,7 @@ export default function Tracking() {
                     {/* Custom table (by request) with one fixed column layout for every stage, so
                         Customer, dates, Items and Total stay put when you switch. Polaris type and
                         surfaces inside; the grid itself is custom. */}
-                    <div className="trk-table" role="table" aria-label={`${STAGES.find((x) => x.key === stage)!.label} orders`}>
+                    <div ref={tableRef} className="trk-table" role="table" aria-label={`${STAGES.find((x) => x.key === stage)!.label} orders`}>
                       <s-box background="subdued" borderRadius="base">
                         <div className="trk-tr trk-th" role="row">
                           {[
@@ -473,18 +496,19 @@ export default function Tracking() {
                       <div key={stage} className={`trk-body is-${listAnim}`}>
                       {shown.map((o, r) => {
                         // Ordered → (Shipped) → days so far, or Ordered → days to delivery.
-                        const step = (badge: React.ReactNode, k: string) => (
-                          <span key={k} className="trk-time-step">
-                            {badge}
+                        const step = (badge: React.ReactNode, k: string, slot: number) => (
+                          <span key={k} className={`trk-time-step is-s${slot}`}>
+                            <span className="trk-slot" data-slot={slot}>{badge}</span>
                             <span className="trk-dots" aria-hidden="true"><i /><i /><i /></span>
                           </span>
                         );
                         const timeline = [
-                          step(<s-badge icon="order">{shortDate(o.createdAt)}</s-badge>, "o"),
+                          step(<s-badge icon="order">{shortDate(o.createdAt)}</s-badge>, "o", 0),
                           stage !== "ordered" && stage !== "delivered" && o.shippedAt
-                            ? step(<s-badge icon="package">{shortDate(o.shippedAt)}</s-badge>, "s")
+                            ? step(<s-badge icon="package">{shortDate(o.shippedAt)}</s-badge>, "s", 1)
                             : null,
                           <span key="end" className="trk-time-end">
+                            <span className="trk-slot" data-slot={2}>
                             {stage === "delivered" ? (
                               o.deliveredAt && (
                                 <s-badge tone="success" icon="check-circle">{dayCount(o.createdAt, o.deliveredAt)}</s-badge>
@@ -494,6 +518,7 @@ export default function Tracking() {
                                 {dayCount(stage === "ordered" || !o.shippedAt ? o.createdAt : o.shippedAt, null)}
                               </s-badge>
                             )}
+                            </span>
                           </span>,
                         ];
                         return (
@@ -518,7 +543,7 @@ export default function Tracking() {
                             <div role="cell"><s-text>{o.customerName ?? "No customer"}</s-text></div>
                             {/* Ordered rows have no tracking, so the timeline centres across both columns. */}
                             <div role="cell" className={`trk-time-cell${stage === "ordered" ? " is-wide" : ""}`}>
-                              <div className={`trk-time${stage === "shipped" || stage === "inTransit" ? " is-3" : ""}`}>{timeline}</div>
+                              <div className="trk-time">{timeline}</div>
                             </div>
                             {stage !== "ordered" && (
                             <div role="cell">
