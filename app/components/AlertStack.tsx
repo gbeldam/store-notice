@@ -90,34 +90,31 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
         /* One pill under the stack, centred. Stacked: a hover hint ("Show all N alerts").
            Open: the "Show less" control. It glides down with the stack as it unfolds. */
         .als.is-open { padding-block-end: 2.25rem; }
-        .als-pillrow { position: absolute; inset-inline: 0; inset-block-start: calc(100% + 6px);
+        .als-pillrow { position: absolute; inset-inline: 0; inset-block-start: 100%; padding-block-start: 6px;
           display: flex; justify-content: center; z-index: 5; pointer-events: none; }
         .als.is-open .als-pillrow { inset-block-start: auto; inset-block-end: 0; }
         .als-pill { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: .25rem;
           white-space: nowrap; padding: .25rem .5rem; border-radius: .5rem; background: #303030; color: #fff;
           font-size: .75rem; line-height: 1rem; font-weight: 550; box-shadow: 0 4px 12px rgba(26,26,26,.18);
-          opacity: 0; transform: translateY(-4px);
-          transition: opacity .16s ease, transform .2s cubic-bezier(.22,1,.36,1), background-color .15s ease; }
-        .als-deck.is-stacked:hover + .als-pillrow .als-pill { opacity: 1; transform: none; transition-delay: .35s; }
+          opacity: 0; transform: translateY(-4px); cursor: pointer;
+          /* Short delay before hiding, so the cursor can cross from the stack onto the pill. */
+          transition: opacity .16s ease .15s, transform .2s cubic-bezier(.22,1,.36,1) .15s, background-color .15s ease; }
+        .als-deck.is-stacked:hover + .als-pillrow .als-pill { opacity: 1; transform: none; pointer-events: auto;
+          transition-delay: .35s, .35s, 0s; }
+        .als-pillrow .als-pill:hover, .als-pill:focus-visible { opacity: 1; transform: none; pointer-events: auto;
+          transition-delay: 0s; background: #1a1a1a; }
         .als.is-open .als-pill { opacity: 1; transform: none; pointer-events: auto; cursor: pointer; }
         .als.is-open .als-pill:hover { background: #1a1a1a; }
         .als-pill:focus-visible { outline: 2px solid #303030; outline-offset: 2px; }
-        .als-pill s-icon { display: block; }
+        .als-pill s-icon { display: block; filter: brightness(0) invert(1); }
         @media (prefers-reduced-motion: reduce) { .als-card { transition: none; animation: none !important; } }
       `}</style>
+      {/* Clicking the deck is a mouse shortcut; keyboard users get the pill button below. */}
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div
         className={`als-deck ${stacked ? "is-stacked" : "is-open"}`}
         style={{ "--n": list.length - 1, "--h": topH ? `${topH}px` : "auto" } as React.CSSProperties}
         onClick={unfold}
-        role={stacked ? "button" : undefined}
-        tabIndex={stacked ? 0 : undefined}
-        aria-label={stacked ? `Show all ${list.length} alerts` : undefined}
-        onKeyDown={(e) => {
-          if (stacked && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
-            e.preventDefault();
-            toggle(true);
-          }
-        }}
       >
         {list.map((a, k) => (
           <div
@@ -156,7 +153,9 @@ export function AlertStack({ alerts, onDismiss }: { alerts: TrackerAlert[]; onDi
               Show less
             </button>
           ) : (
-            <span className="als-pill" role="tooltip">{`Show all ${list.length} alerts`}</span>
+            <button type="button" className="als-pill" onClick={() => toggle(true)}>
+              {`Show all ${list.length} alerts`}
+            </button>
           )}
         </div>
       )}
