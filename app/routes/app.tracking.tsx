@@ -150,7 +150,7 @@ export default function Tracking() {
 
   return (
     <s-page heading="Order tracking">
-      <s-section heading="Last 7 days">
+      <s-section heading="Shipments">
         <s-grid gridTemplateColumns="repeat(auto-fit, minmax(170px, 1fr))" gap="base">
           {[
             { label: "Shipped", now: week.shipped, prev: prevWeek.shipped, unit: "" },
@@ -169,7 +169,7 @@ export default function Tracking() {
         </s-grid>
       </s-section>
 
-      <s-section heading={`Orders from the last 7 days (${progress.total})`}>
+      <s-section heading="Orders in process">
         {progress.total ? (
           <>
             {/* Layout-only CSS for the tracker rail; colour, type and states stay Polaris. */}
