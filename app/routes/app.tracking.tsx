@@ -199,8 +199,17 @@ export default function Tracking() {
     });
     setRemoving(null);
   };
-  // The stage whose orders are listed under the stage cards.
-  const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>("ordered");
+  // The stage whose orders are listed under the stage cards. Opens on Ordered, or if that's
+  // empty, the first of Shipped / In transit that has orders.
+  const [stage, setStage] = useState<(typeof STAGES)[number]["key"] | null>(() =>
+    progress.counts.ordered
+      ? "ordered"
+      : progress.counts.shipped
+        ? "shipped"
+        : progress.counts.inTransit
+          ? "inTransit"
+          : "ordered",
+  );
   // Hovered tracker step; the subdued highlight slides to it, then rests on the selected step.
   const [hover, setHover] = useState<number | null>(null);
   const [listAnim, setListAnim] = useState<"open" | "switch">("open");
