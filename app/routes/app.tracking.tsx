@@ -134,6 +134,13 @@ const STAGES = [
   { key: "delivered", label: "Delivered", hint: "Last 7 days", tone: "success", icon: "check-circle" },
 ] as const;
 
+// Empty states per stage (Delivered keeps the plain line). Copy by Greg.
+const EMPTY: Partial<Record<string, { img: string; text: string }>> = {
+  ordered: { img: "/empty/ordered.webp", text: "You're all caught up on orders. Good job!" },
+  shipped: { img: "/empty/shipped.webp", text: "Nothing in flight at the moment." },
+  inTransit: { img: "/empty/shipped.webp", text: "Nothing in flight at the moment." },
+};
+
 const money = (v: number | null, currency: string | null) =>
   v === null ? "" : new Intl.NumberFormat(undefined, { style: "currency", currency: currency ?? "USD" }).format(v);
 // Whole days between two dates (to = now when null), as "Today", "1 day", "3 days".
@@ -287,6 +294,10 @@ export default function Tracking() {
               .trk-num { text-align: end; }
               /* A header label that changes between stages fades in; the rest stay still. */
               .trk-hcell { animation: trk-fade .22s ease both; }
+              .trk-empty { display: flex; flex-direction: column; align-items: center; gap: .25rem;
+                padding-block: .5rem 1.5rem; animation: trk-empty .45s cubic-bezier(.16,1,.3,1) both; }
+              .trk-empty img { display: block; inline-size: 240px; block-size: auto; mix-blend-mode: multiply; }
+              @keyframes trk-empty { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
               .trk-skel { border-radius: .375rem; background: rgba(0,0,0,.07); animation: trk-skel 1.2s ease-in-out infinite; }
               @keyframes trk-skel { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
               /* Row timeline: pills joined by a dotted track. Every pill but the last sits in a
@@ -322,7 +333,7 @@ export default function Tracking() {
               .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
               @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
               @media (prefers-reduced-motion: reduce) {
-                .trk-pop, .trk-rows, .trk-body, .trk-hcell, .trk-td { animation: none !important; }
+                .trk-pop, .trk-rows, .trk-body, .trk-hcell, .trk-td, .trk-empty { animation: none !important; }
                 .trk-hl, .trk-pill { transition: none !important; }
               }
               .trk-hl.is-snap { transition: opacity .18s ease; }
@@ -580,7 +591,15 @@ export default function Tracking() {
                     </div>
                   </div>
                 ) : (
-                  <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
+                  EMPTY[stage] ? (
+                    // Caught-up state for this stage: illustration and a short line, centred.
+                    <div key={stage} className="trk-empty">
+                      <img src={EMPTY[stage]!.img} alt="" width={240} height={180} />
+                      <s-text color="subdued">{EMPTY[stage]!.text}</s-text>
+                    </div>
+                  ) : (
+                    <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
+                  )
                 )}
               </s-box>
               </div>
