@@ -1,5 +1,5 @@
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useLoaderData } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -127,6 +127,24 @@ export default function Tracking() {
     setHover(i);
     setHlPos(i);
   };
+  // Slide the active pill from the previous title to the new one (FLIP).
+  const trkRef = useRef<HTMLDivElement>(null);
+  const lastPill = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    const el = trkRef.current?.querySelector<HTMLElement>("[data-pill]");
+    const prev = lastPill.current;
+    lastPill.current = el ? el.getBoundingClientRect() : null;
+    if (!el || !prev || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const now = el.getBoundingClientRect();
+    const dx = prev.left + prev.width / 2 - (now.left + now.width / 2);
+    const dy = prev.top - now.top;
+    if (!dx && !dy) return;
+    el.style.transition = "none";
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    void el.offsetWidth;
+    el.style.transition = "transform .42s cubic-bezier(.22,1,.36,1)";
+    el.style.transform = "";
+  }, [stage]);
   const shown = stage ? progress.orders.filter((o) => o.stage === stage) : [];
   const order: Severity[] = ["urgent", "warning", "info", "good"];
 
@@ -162,6 +180,27 @@ export default function Tracking() {
                 pointer-events: none; opacity: 0;
                 transition: transform .34s cubic-bezier(.22,1,.36,1), opacity .18s ease; }
               .trk-hl.is-on { opacity: 1; }
+              .trk-pill { display: inline-flex; will-change: transform; }
+              .trk-pop { animation: trk-pop .42s cubic-bezier(.34,1.56,.64,1); }
+              @keyframes trk-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
+              .trk-rows s-table-row { animation: trk-row .36s cubic-bezier(.22,1,.36,1) both; }
+              .trk-rows s-table-row:nth-child(2) { animation-delay: 35ms; }
+              .trk-rows s-table-row:nth-child(3) { animation-delay: 70ms; }
+              .trk-rows s-table-row:nth-child(4) { animation-delay: 105ms; }
+              .trk-rows s-table-row:nth-child(5) { animation-delay: 140ms; }
+              .trk-rows s-table-row:nth-child(6) { animation-delay: 175ms; }
+              .trk-rows s-table-row:nth-child(7) { animation-delay: 210ms; }
+              .trk-rows s-table-row:nth-child(8) { animation-delay: 245ms; }
+              .trk-rows s-table-row:nth-child(9) { animation-delay: 280ms; }
+              .trk-rows s-table-row:nth-child(10) { animation-delay: 315ms; }
+              .trk-rows s-table-row:nth-child(11) { animation-delay: 350ms; }
+              .trk-rows s-table-row:nth-child(12) { animation-delay: 385ms; }
+              .trk-rows s-table-row:nth-child(n+13) { animation-delay: 420ms; }
+              @keyframes trk-row { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+              @media (prefers-reduced-motion: reduce) {
+                .trk-pop, .trk-rows s-table-row { animation: none; }
+                .trk-hl, .trk-pill { transition: none !important; }
+              }
               .trk-hl.is-snap { transition: opacity .18s ease; }
               .trk-step { all: unset; box-sizing: border-box; display: block; inline-size: 100%;
                 padding-block: 1rem; border-radius: .75rem; cursor: pointer; }
@@ -172,11 +211,15 @@ export default function Tracking() {
               .trk-hl > s-box { display: block; block-size: 100%; inline-size: 100%; }
               .trk-rail { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; inline-size: 100%; }
               .trk-rail > .trk-gap { visibility: hidden; }
-              /* Overlap neighbouring segments so the rounded bar ends meet with no gap. */
-              .trk-rail > :first-child { margin-inline-start: -8px; position: relative; }
-              .trk-rail > :last-child { margin-inline-end: -8px; }
+              /* Clip each segment at the step edge so neighbouring colours meet in a straight line,
+                 exactly where the hover highlight starts and ends. The rounded bar end is pushed
+                 past the clip on the outer side and kept on the icon side. */
+              .trk-seg { overflow: hidden; }
+              .trk-seg-start > s-progress { display: block; margin-inline-start: -16px; }
+              .trk-seg-end > s-progress { display: block; margin-inline-end: -16px; }
             `}</style>
             <div
+              ref={trkRef}
               className="trk"
               role="list"
               aria-label="Where this week's orders are now"
@@ -192,8 +235,8 @@ export default function Tracking() {
               {STAGES.map((st, idx) => {
                 const n = progress.counts[st.key];
                 const on = stage === st.key;
-                const line = (show: boolean) => (
-                  <div className={show ? undefined : "trk-gap"}>
+                const line = (show: boolean, side: "start" | "end") => (
+                  <div className={`trk-seg trk-seg-${side}${show ? "" : " trk-gap"}`}>
                     <s-progress value={1} max={1} tone={st.tone} accessibilityLabel="" />
                   </div>
                 );
@@ -211,19 +254,23 @@ export default function Tracking() {
                       <s-stack gap="small-200" alignItems="center">
                         <s-heading fontSize="large-300">{String(n)}</s-heading>
                         <div className="trk-rail">
-                          {line(idx > 0)}
-                          <s-box paddingInline="small-200">
-                            <s-icon type={st.icon} tone={st.tone === "neutral" ? "neutral" : st.tone} />
-                          </s-box>
-                          {line(idx < STAGES.length - 1)}
+                          {line(idx > 0, "start")}
+                          <div key={on ? "on" : "off"} className={on ? "trk-pop" : undefined}>
+                            <s-box paddingInline="small-200">
+                              <s-icon type={st.icon} tone={st.tone === "neutral" ? "neutral" : st.tone} />
+                            </s-box>
+                          </div>
+                          {line(idx < STAGES.length - 1, "end")}
                         </div>
                         {on ? (
-                          st.key === "ordered" ? (
+                          <span className="trk-pill" data-pill="">
+                          {st.key === "ordered" ? (
                             // Polaris badges have no black tone; this one pill is custom by request.
                             <span className="trk-pill-black">{st.label}</span>
                           ) : (
                             <s-badge tone={st.tone} color="strong">{st.label}</s-badge>
-                          )
+                          )}
+                          </span>
                         ) : (
                           <s-text type="strong">{st.label}</s-text>
                         )}
@@ -241,6 +288,7 @@ export default function Tracking() {
                   <s-button variant="tertiary" icon="x" accessibilityLabel="Close order list" onClick={() => setStage(null)} />
                 </s-stack>
                 {shown.length ? (
+                  <div key={stage} className="trk-rows">
                   <s-table>
                     <s-table-header-row>
                       <s-table-header listSlot="primary">Order</s-table-header>
@@ -265,6 +313,7 @@ export default function Tracking() {
                       ))}
                     </s-table-body>
                   </s-table>
+                  </div>
                 ) : (
                   <s-paragraph color="subdued">No orders at this stage.</s-paragraph>
                 )}
